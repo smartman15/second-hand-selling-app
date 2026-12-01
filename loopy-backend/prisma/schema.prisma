@@ -7,15 +7,22 @@ datasource db {
   provider = "postgresql"
 }
 
+enum Role {
+  USER
+  ADMIN
+}
+
 // 1. USERS
 model User {
-  userId       String    @id @default(uuid()) @map("user_id") @db.Uuid
-  username     String    @unique @db.VarChar
-  email        String    @unique @db.VarChar
-  passwordHash String    @map("password_hash") @db.VarChar
-  name         String    @db.VarChar
-  dateOfBirth  DateTime? @map("date_of_birth") @db.Date
-  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamp(6)
+  userId           String    @id @default(uuid()) @map("user_id") @db.Uuid
+  username         String    @unique @db.VarChar
+  email            String    @unique @db.VarChar
+  passwordHash     String    @map("password_hash") @db.VarChar
+  name             String    @db.VarChar
+  dateOfBirth      DateTime? @map("date_of_birth") @db.Date
+  role             Role      @default(USER)
+  refreshTokenHash String?   @map("refresh_token_hash") @db.VarChar
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamp(6)
 
   addresses            Address[]
   items                Item[]
