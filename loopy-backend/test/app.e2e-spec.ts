@@ -9,6 +9,11 @@ import { setupApp } from './../src/common/setup-app.js';
 describe('AppController (e2e)', () => {
   let app: INestApplication<App>;
 
+  beforeAll(() => {
+    process.env.JWT_SECRET ??= 'e2e-test-access-secret-key';
+    process.env.JWT_REFRESH_SECRET ??= 'e2e-test-refresh-secret-key';
+  });
+
   beforeEach(async () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
