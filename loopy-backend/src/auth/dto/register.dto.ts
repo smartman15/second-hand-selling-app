@@ -1,14 +1,14 @@
 import { Transform } from 'class-transformer';
 import {
-  IsDateString,
   IsEmail,
   IsNotEmpty,
-  IsOptional,
   IsString,
   Matches,
   MaxLength,
   MinLength,
+  ValidateIf,
 } from 'class-validator';
+import { IsValidDateOfBirth } from '../../common/validators/is-valid-date-of-birth.validator.js';
 
 export class RegisterDto {
   @Transform(({ value }: { value: unknown }) =>
@@ -46,7 +46,7 @@ export class RegisterDto {
   @MaxLength(100)
   name: string;
 
-  @IsOptional()
-  @IsDateString()
+  @ValidateIf((_obj, value) => value !== undefined)
+  @IsValidDateOfBirth()
   dateOfBirth?: string;
 }

@@ -3,7 +3,6 @@ import {
   IsBoolean,
   IsNotEmpty,
   IsNumber,
-  IsOptional,
   IsString,
   Max,
   MaxLength,
@@ -13,7 +12,7 @@ import {
 } from 'class-validator';
 
 export class UpdateAddressDto {
-  @IsOptional()
+  @ValidateIf((_obj, value) => value !== undefined)
   @Transform(({ value }: { value: unknown }) =>
     typeof value === 'string' ? value.trim() : value,
   )
@@ -43,7 +42,7 @@ export class UpdateAddressDto {
   @MaxLength(255)
   placeId?: string | null;
 
-  @IsOptional()
+  @ValidateIf((_obj, value) => value !== undefined)
   @IsBoolean()
   isDefault?: boolean;
 }

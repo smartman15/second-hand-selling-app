@@ -17,6 +17,7 @@ describe('AddressesService', () => {
   };
   let prisma: {
     address: typeof addressRepo;
+    $executeRaw: ReturnType<typeof vi.fn>;
     $transaction: ReturnType<typeof vi.fn>;
   };
 
@@ -45,10 +46,17 @@ describe('AddressesService', () => {
       delete: vi.fn(),
     };
 
+    const executeRawMock = vi.fn().mockResolvedValue(1);
     prisma = {
       address: addressRepo,
-      $transaction: vi.fn(async (cb: (tx: { address: typeof addressRepo }) => unknown) =>
-        cb({ address: addressRepo }),
+      $executeRaw: executeRawMock,
+      $transaction: vi.fn(
+        async (
+          cb: (tx: {
+            address: typeof addressRepo;
+            $executeRaw: typeof executeRawMock;
+          }) => unknown,
+        ) => cb({ address: addressRepo, $executeRaw: executeRawMock }),
       ),
     };
 
@@ -243,5 +251,16 @@ describe('AddressesService', () => {
       where: { addressId: addr2Id },
       data: { isDefault: true },
     });
+  });
+
+  it('acquires per-user FOR UPDATE row lock inside $transaction before mutating addresses', async () => {
+    addressRepo.count.mockResolvedValue(0);
+    addressRepo.create.mockResolvedValue(sampleAddress);
+
+    await service.createForUser(userA, {
+      addressValue: sampleAddress.addressValue,
+    });
+
+    expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
   });
 });

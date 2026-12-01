@@ -12,6 +12,13 @@ import { UpdateAddressDto } from './dto/update-address.dto.js';
 export class AddressesService {
   constructor(private readonly prisma: PrismaService) {}
 
+  private async lockUserForAddressUpdate(
+    tx: { $executeRaw: PrismaService['$executeRaw'] },
+    userId: string,
+  ): Promise<void> {
+    await tx.$executeRaw`SELECT 1 FROM "Users" WHERE "user_id" = ${userId}::uuid FOR UPDATE`;
+  }
+
   async findAllForUser(userId: string): Promise<AddressResponseDto[]> {
     const addresses = await this.prisma.address.findMany({
       where: { userId },
@@ -46,6 +53,7 @@ export class AddressesService {
     }
 
     const created = await this.prisma.$transaction(async (tx) => {
+      await this.lockUserForAddressUpdate(tx, userId);
       const existingCount = await tx.address.count({ where: { userId } });
       const shouldBeDefault = existingCount === 0 ? true : Boolean(dto.isDefault);
 
@@ -77,6 +85,7 @@ export class AddressesService {
     dto: UpdateAddressDto,
   ): Promise<AddressResponseDto> {
     const updated = await this.prisma.$transaction(async (tx) => {
+      await this.lockUserForAddressUpdate(tx, userId);
       const existing = await tx.address.findFirst({
         where: { addressId, userId },
       });
@@ -138,6 +147,7 @@ export class AddressesService {
     addressId: string,
   ): Promise<AddressResponseDto> {
     const updated = await this.prisma.$transaction(async (tx) => {
+      await this.lockUserForAddressUpdate(tx, userId);
       const existing = await tx.address.findFirst({
         where: { addressId, userId },
       });
@@ -161,6 +171,7 @@ export class AddressesService {
 
   async removeForUser(userId: string, addressId: string): Promise<void> {
     await this.prisma.$transaction(async (tx) => {
+      await this.lockUserForAddressUpdate(tx, userId);
       const existing = await tx.address.findFirst({
         where: { addressId, userId },
       });

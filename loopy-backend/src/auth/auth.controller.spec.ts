@@ -186,6 +186,41 @@ describe('AuthController & Global Guards (HTTP)', () => {
     expect(res.body.user.refreshTokenHash).toBeUndefined();
   });
 
+  it('POST /api/v1/auth/register rejects ISO week strings, impossible calendar dates, and future dateOfBirth with 400', async () => {
+    await request(app.getHttpServer())
+      .post('/api/v1/auth/register')
+      .send({
+        username: 'dob_week',
+        email: 'dobweek@example.com',
+        password: 'Password123',
+        name: 'DOB Week',
+        dateOfBirth: '2026-W05',
+      })
+      .expect(400);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/auth/register')
+      .send({
+        username: 'dob_rollover',
+        email: 'dobrollover@example.com',
+        password: 'Password123',
+        name: 'DOB Rollover',
+        dateOfBirth: '2004-02-31',
+      })
+      .expect(400);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/auth/register')
+      .send({
+        username: 'dob_future',
+        email: 'dobfuture@example.com',
+        password: 'Password123',
+        name: 'DOB Future',
+        dateOfBirth: '2099-01-01',
+      })
+      .expect(400);
+  });
+
   it('POST /api/v1/auth/login supports uppercase email or username, and POST /refresh + /logout enforce revocation', async () => {
     await request(app.getHttpServer())
       .post('/api/v1/auth/register')

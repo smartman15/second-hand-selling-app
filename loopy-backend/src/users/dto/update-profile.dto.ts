@@ -1,17 +1,16 @@
 import { Transform } from 'class-transformer';
 import {
-  IsDateString,
   IsEmail,
-  IsOptional,
   IsString,
   Matches,
   MaxLength,
   MinLength,
   ValidateIf,
 } from 'class-validator';
+import { IsValidDateOfBirth } from '../../common/validators/is-valid-date-of-birth.validator.js';
 
 export class UpdateProfileDto {
-  @IsOptional()
+  @ValidateIf((_obj, value) => value !== undefined)
   @Transform(({ value }: { value: unknown }) =>
     typeof value === 'string' ? value.trim() : value,
   )
@@ -23,7 +22,7 @@ export class UpdateProfileDto {
   })
   username?: string;
 
-  @IsOptional()
+  @ValidateIf((_obj, value) => value !== undefined)
   @Transform(({ value }: { value: unknown }) =>
     typeof value === 'string' ? value.trim().toLowerCase() : value,
   )
@@ -31,7 +30,7 @@ export class UpdateProfileDto {
   @MaxLength(255)
   email?: string;
 
-  @IsOptional()
+  @ValidateIf((_obj, value) => value !== undefined)
   @Transform(({ value }: { value: unknown }) =>
     typeof value === 'string' ? value.trim() : value,
   )
@@ -41,6 +40,6 @@ export class UpdateProfileDto {
   name?: string;
 
   @ValidateIf((_obj, value) => value !== null && value !== undefined)
-  @IsDateString()
+  @IsValidDateOfBirth()
   dateOfBirth?: string | null;
 }

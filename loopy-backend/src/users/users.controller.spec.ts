@@ -234,4 +234,58 @@ describe('UsersController (HTTP)', () => {
       .send({ identifier: 'syakira_user', password: 'NewPassword456' })
       .expect(200);
   });
+
+  it('PATCH /api/v1/users/me rejects explicit null on non-nullable fields and invalid/future dateOfBirth with 400', async () => {
+    const reg = await request(app.getHttpServer())
+      .post('/api/v1/auth/register')
+      .send({
+        username: 'nullcheck_user',
+        email: 'nullcheck@example.com',
+        password: 'Password123',
+        name: 'Null Check',
+        dateOfBirth: '2004-05-15',
+      })
+      .expect(201);
+
+    const token = reg.body.accessToken as string;
+
+    await request(app.getHttpServer())
+      .patch('/api/v1/users/me')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ name: null })
+      .expect(400);
+
+    await request(app.getHttpServer())
+      .patch('/api/v1/users/me')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ email: null })
+      .expect(400);
+
+    await request(app.getHttpServer())
+      .patch('/api/v1/users/me')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ username: null })
+      .expect(400);
+
+    await request(app.getHttpServer())
+      .patch('/api/v1/users/me')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ dateOfBirth: '2004-02-31' })
+      .expect(400);
+
+    await request(app.getHttpServer())
+      .patch('/api/v1/users/me')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ dateOfBirth: '2099-01-01' })
+      .expect(400);
+
+    // Nullable dateOfBirth can still be cleared with null
+    const cleared = await request(app.getHttpServer())
+      .patch('/api/v1/users/me')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ dateOfBirth: null })
+      .expect(200);
+
+    expect(cleared.body.dateOfBirth).toBeNull();
+  });
 });

@@ -18,7 +18,8 @@ import {
 
 const PASSWORD_BCRYPT_ROUNDS = 12;
 const REFRESH_BCRYPT_ROUNDS = 10;
-const DUMMY_PASSWORD_HASH = bcrypt.hashSync('loopy-timing-guard-placeholder', 10);
+const DUMMY_PASSWORD_HASH =
+  '$2b$12$XwErENnZEdUpWQfFCWpvC.ux2bpAi5Y.XRnbN6zW8f2ufLVP9KmG6';
 
 function sha256Hex(input: string): string {
   return createHash('sha256').update(input).digest('hex');

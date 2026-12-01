@@ -261,4 +261,20 @@ describe('AuthService & JwtStrategy', () => {
       }),
     ).rejects.toThrow(UnauthorizedException);
   });
+
+  it('unknown-user login compares against a cost-12 bcrypt dummy hash', async () => {
+    const compareSpy = vi.spyOn(bcrypt, 'compare');
+    usersService.findByEmailOrUsername.mockResolvedValueOnce(null);
+
+    await expect(
+      authService.login({
+        identifier: 'ghost@example.com',
+        password: 'ValidPass123',
+      }),
+    ).rejects.toThrow(new UnauthorizedException('Invalid credentials'));
+
+    expect(compareSpy).toHaveBeenCalledTimes(1);
+    expect(compareSpy.mock.calls[0][1]).toMatch(/^\$2[ab]\$12\$/);
+    compareSpy.mockRestore();
+  });
 });

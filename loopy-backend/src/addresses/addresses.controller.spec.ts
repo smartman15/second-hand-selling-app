@@ -126,12 +126,18 @@ describe('AddressesController (HTTP)', () => {
       }),
     };
 
+    const executeRawMock = vi.fn().mockResolvedValue(1);
     const prismaMock = {
       $connect: vi.fn(),
       $disconnect: vi.fn(),
+      $executeRaw: executeRawMock,
       $transaction: vi.fn(
-        async (cb: (tx: { address: typeof addressRepoMock }) => unknown) =>
-          cb({ address: addressRepoMock }),
+        async (
+          cb: (tx: {
+            address: typeof addressRepoMock;
+            $executeRaw: typeof executeRawMock;
+          }) => unknown,
+        ) => cb({ address: addressRepoMock, $executeRaw: executeRawMock }),
       ),
       address: addressRepoMock,
       user: {
@@ -329,6 +335,19 @@ describe('AddressesController (HTTP)', () => {
       .patch(`/api/v1/users/me/addresses/${addr2Id}`)
       .set('Authorization', `Bearer ${tokenA}`)
       .send({ isDefault: false })
+      .expect(400);
+
+    // 4b. Explicit null on non-nullable PATCH fields (addressValue, isDefault) returns 400
+    await request(app.getHttpServer())
+      .patch(`/api/v1/users/me/addresses/${addr2Id}`)
+      .set('Authorization', `Bearer ${tokenA}`)
+      .send({ addressValue: null })
+      .expect(400);
+
+    await request(app.getHttpServer())
+      .patch(`/api/v1/users/me/addresses/${addr2Id}`)
+      .set('Authorization', `Bearer ${tokenA}`)
+      .send({ isDefault: null })
       .expect(400);
 
     // 5. User B gets 404 on GET, PATCH, PATCH /default, and DELETE of User A's address
