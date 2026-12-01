@@ -1,0 +1,303 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// 1. USERS
+model User {
+  userId       String    @id @default(uuid()) @map("user_id") @db.Uuid
+  username     String    @unique @db.VarChar
+  email        String    @unique @db.VarChar
+  passwordHash String    @map("password_hash") @db.VarChar
+  name         String    @db.VarChar
+  dateOfBirth  DateTime? @map("date_of_birth") @db.Date
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamp(6)
+
+  addresses            Address[]
+  items                Item[]
+  buyerOrders          Order[]               @relation("BuyerOrders")
+  ownerOrders          Order[]               @relation("OwnerOrders")
+  renterRentals        Rental[]              @relation("RenterRentals")
+  ownerRentals         Rental[]              @relation("OwnerRentals")
+  payments             Payment[]             @relation("PayerPayments")
+  verifiedPayments     Payment[]             @relation("VerifiedPayments")
+  cancellationRequests CancellationRequest[]
+  rentalExtensions     RentalExtension[]
+  reviews              Review[]
+  notifications        Notification[]
+
+  @@map("Users")
+}
+
+// 2. ADDRESSES
+model Address {
+  addressId    String   @id @default(uuid()) @map("address_id") @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  addressValue String   @map("address_value") @db.Text
+  latitude     Decimal? @db.Decimal(10, 7)
+  longitude    Decimal? @db.Decimal(10, 7)
+  placeId      String?  @map("place_id") @db.VarChar
+  isDefault    Boolean  @default(false) @map("is_default")
+
+  user User @relation(fields: [userId], references: [userId], onDelete: Cascade)
+
+  @@map("Addresses")
+}
+
+// 3. CATEGORIES
+model Category {
+  categoryId   String @id @default(uuid()) @map("category_id") @db.Uuid
+  categoryName String @unique @map("category_name") @db.VarChar
+
+  items Item[]
+
+  @@map("Categories")
+}
+
+// 4. ITEMS
+model Item {
+  itemId          String   @id @default(uuid()) @map("item_id") @db.Uuid
+  ownerId         String   @map("owner_id") @db.Uuid
+  categoryId      String   @map("category_id") @db.Uuid
+  itemName        String   @map("item_name") @db.VarChar
+  description     String?  @db.Text
+  condition       String   @db.VarChar
+  originalPrice   Decimal  @map("original_price") @db.Decimal(12, 2)
+  sellingPrice    Decimal? @map("selling_price") @db.Decimal(12, 2)
+  rentalPrice     Decimal? @map("rental_price") @db.Decimal(12, 2)
+  transactionType String   @map("transaction_type") @db.VarChar
+  itemStatus      String   @map("item_status") @db.VarChar
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamp(6)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamp(6)
+
+  owner          User            @relation(fields: [ownerId], references: [userId])
+  category       Category        @relation(fields: [categoryId], references: [categoryId])
+  images         ItemImage[]
+  specifications Specification[]
+  orders         Order[]
+  rentals        Rental[]
+
+  @@map("Items")
+}
+
+// 5. ITEM_IMAGES
+model ItemImage {
+  imageId  String @id @default(uuid()) @map("image_id") @db.Uuid
+  itemId   String @map("item_id") @db.Uuid
+  imageUrl String @map("image_url") @db.Text
+
+  item Item @relation(fields: [itemId], references: [itemId], onDelete: Cascade)
+
+  @@map("Item_Images")
+}
+
+// 6. SPECIFICATIONS
+model Specification {
+  specId    String @id @default(uuid()) @map("spec_id") @db.Uuid
+  itemId    String @map("item_id") @db.Uuid
+  specName  String @map("spec_name") @db.VarChar
+  specValue String @map("spec_value") @db.Text
+
+  item Item @relation(fields: [itemId], references: [itemId], onDelete: Cascade)
+
+  @@map("Specifications")
+}
+
+// 7. ORDERS
+model Order {
+  orderId         String   @id @default(uuid()) @map("order_id") @db.Uuid
+  itemId          String   @map("item_id") @db.Uuid
+  buyerId         String   @map("buyer_id") @db.Uuid
+  ownerId         String   @map("owner_id") @db.Uuid
+  shippingAddress String   @map("shipping_address") @db.Text
+  orderPrice      Decimal  @map("order_price") @db.Decimal(12, 2)
+  totalPayment    Decimal  @map("total_payment") @db.Decimal(12, 2)
+  orderStatus     String   @map("order_status") @db.VarChar
+  paymentDeadline DateTime @map("payment_deadline") @db.Timestamp(6)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamp(6)
+
+  item                 Item                  @relation(fields: [itemId], references: [itemId])
+  buyer                User                  @relation("BuyerOrders", fields: [buyerId], references: [userId])
+  owner                User                  @relation("OwnerOrders", fields: [ownerId], references: [userId])
+  payments             Payment[]
+  shipments            Shipment[]
+  cancellationRequests CancellationRequest[]
+  reviews              Review[]
+
+  @@map("Orders")
+}
+
+// 8. RENTALS
+model Rental {
+  rentalId        String   @id @default(uuid()) @map("rental_id") @db.Uuid
+  itemId          String   @map("item_id") @db.Uuid
+  renterId        String   @map("renter_id") @db.Uuid
+  ownerId         String   @map("owner_id") @db.Uuid
+  startDate       DateTime @map("start_date") @db.Date
+  endDate         DateTime @map("end_date") @db.Date
+  rentalPrice     Decimal  @map("rental_price") @db.Decimal(12, 2)
+  totalPayment    Decimal  @map("total_payment") @db.Decimal(12, 2)
+  shippingAddress String   @map("shipping_address") @db.Text
+  rentalStatus    String   @map("rental_status") @db.VarChar
+  paymentDeadline DateTime @map("payment_deadline") @db.Timestamp(6)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamp(6)
+
+  item                 Item                  @relation(fields: [itemId], references: [itemId])
+  renter               User                  @relation("RenterRentals", fields: [renterId], references: [userId])
+  owner                User                  @relation("OwnerRentals", fields: [ownerId], references: [userId])
+  payments             Payment[]
+  shipments            Shipment[]
+  cancellationRequests CancellationRequest[]
+  rentalExtensions     RentalExtension[]
+  penalties            Penalty[]
+  reviews              Review[]
+
+  @@map("Rentals")
+}
+
+// 9. PAYMENTS
+model Payment {
+  paymentId         String    @id @default(uuid()) @map("payment_id") @db.Uuid
+  orderId           String?   @map("order_id") @db.Uuid
+  rentalId          String?   @map("rental_id") @db.Uuid
+  rentalExtensionId String?   @map("rental_extension_id") @db.Uuid
+  penaltyId         String?   @map("penalty_id") @db.Uuid
+  userId            String    @map("user_id") @db.Uuid
+  paymentMethod     String    @map("payment_method") @db.VarChar
+  paymentAmount     Decimal   @map("payment_amount") @db.Decimal(12, 2)
+  proofUrl          String?   @map("proof_url") @db.Text
+  paymentStatus     String    @map("payment_status") @db.VarChar
+  verifiedBy        String?   @map("verified_by") @db.Uuid
+  verifiedAt        DateTime? @map("verified_at") @db.Timestamp(6)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamp(6)
+
+  order           Order?           @relation(fields: [orderId], references: [orderId])
+  rental          Rental?          @relation(fields: [rentalId], references: [rentalId])
+  rentalExtension RentalExtension? @relation(fields: [rentalExtensionId], references: [extensionId])
+  penalty         Penalty?         @relation(fields: [penaltyId], references: [penaltyId])
+  user            User             @relation("PayerPayments", fields: [userId], references: [userId])
+  verifier        User?            @relation("VerifiedPayments", fields: [verifiedBy], references: [userId])
+  refunds         Refund[]
+
+  @@map("Payments")
+}
+
+// 10. SHIPMENTS
+model Shipment {
+  shipmentId     String    @id @default(uuid()) @map("shipment_id") @db.Uuid
+  orderId        String?   @map("order_id") @db.Uuid
+  rentalId       String?   @map("rental_id") @db.Uuid
+  shipmentType   String    @map("shipment_type") @db.VarChar
+  trackingNumber String?   @map("tracking_number") @db.VarChar
+  shipmentStatus String    @map("shipment_status") @db.VarChar
+  shippedAt      DateTime? @map("shipped_at") @db.Timestamp(6)
+  deliveredAt    DateTime? @map("delivered_at") @db.Timestamp(6)
+
+  order  Order?  @relation(fields: [orderId], references: [orderId])
+  rental Rental? @relation(fields: [rentalId], references: [rentalId])
+
+  @@map("Shipments")
+}
+
+// 11. CANCELLATION_REQUESTS
+model CancellationRequest {
+  cancellationId     String   @id @default(uuid()) @map("cancellation_id") @db.Uuid
+  orderId            String?  @map("order_id") @db.Uuid
+  rentalId           String?  @map("rental_id") @db.Uuid
+  userId             String   @map("user_id") @db.Uuid
+  cancellationReason String   @map("cancellation_reason") @db.Text
+  requestStatus      String   @map("request_status") @db.VarChar
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamp(6)
+
+  order   Order?   @relation(fields: [orderId], references: [orderId])
+  rental  Rental?  @relation(fields: [rentalId], references: [rentalId])
+  user    User     @relation(fields: [userId], references: [userId])
+  refunds Refund[]
+
+  @@map("Cancellation_Requests")
+}
+
+// 12. REFUNDS
+model Refund {
+  refundId       String    @id @default(uuid()) @map("refund_id") @db.Uuid
+  paymentId      String    @map("payment_id") @db.Uuid
+  cancellationId String    @map("cancellation_id") @db.Uuid
+  refundAmount   Decimal   @map("refund_amount") @db.Decimal(12, 2)
+  refundStatus   String    @map("refund_status") @db.VarChar
+  refundDetails  Json?     @map("refund_details") @db.JsonB
+  processedAt    DateTime? @map("processed_at") @db.Timestamp(6)
+
+  payment             Payment             @relation(fields: [paymentId], references: [paymentId])
+  cancellationRequest CancellationRequest @relation(fields: [cancellationId], references: [cancellationId])
+
+  @@map("Refunds")
+}
+
+// 13. RENTAL_EXTENSIONS
+model RentalExtension {
+  extensionId      String   @id @default(uuid()) @map("extension_id") @db.Uuid
+  rentalId         String   @map("rental_id") @db.Uuid
+  renterId         String   @map("renter_id") @db.Uuid
+  requestedEndDate DateTime @map("requested_end_date") @db.Date
+  additionalCost   Decimal  @map("additional_cost") @db.Decimal(12, 2)
+  extensionStatus  String   @map("extension_status") @db.VarChar
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamp(6)
+
+  rental   Rental    @relation(fields: [rentalId], references: [rentalId])
+  renter   User      @relation(fields: [renterId], references: [userId])
+  payments Payment[]
+
+  @@map("Rental_Extensions")
+}
+
+// 14. PENALTIES
+model Penalty {
+  penaltyId         String    @id @default(uuid()) @map("penalty_id") @db.Uuid
+  rentalId          String    @map("rental_id") @db.Uuid
+  lateHours         Int       @map("late_hours")
+  penaltyPercentage Decimal   @map("penalty_percentage") @db.Decimal(5, 2)
+  penaltyAmount     Decimal   @map("penalty_amount") @db.Decimal(12, 2)
+  paymentStatus     String    @map("payment_status") @db.VarChar
+  paidAt            DateTime? @map("paid_at") @db.Timestamp(6)
+
+  rental   Rental    @relation(fields: [rentalId], references: [rentalId])
+  payments Payment[]
+
+  @@map("Penalties")
+}
+
+// 15. REVIEWS
+model Review {
+  reviewId   String   @id @default(uuid()) @map("review_id") @db.Uuid
+  userId     String   @map("user_id") @db.Uuid
+  orderId    String?  @map("order_id") @db.Uuid
+  rentalId   String?  @map("rental_id") @db.Uuid
+  rating     Int
+  reviewDesc String?  @map("review_desc") @db.Text
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamp(6)
+
+  user   User    @relation(fields: [userId], references: [userId])
+  order  Order?  @relation(fields: [orderId], references: [orderId])
+  rental Rental? @relation(fields: [rentalId], references: [rentalId])
+
+  @@map("Reviews")
+}
+
+// 16. NOTIFICATIONS
+model Notification {
+  notificationId       String   @id @default(uuid()) @map("notification_id") @db.Uuid
+  userId               String   @map("user_id") @db.Uuid
+  title                String   @db.VarChar
+  message              String   @db.Text
+  relatedTransactionId String   @map("related_transaction_id") @db.Uuid
+  isRead               Boolean  @default(false) @map("is_read")
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamp(6)
+
+  user User @relation(fields: [userId], references: [userId])
+
+  @@map("Notifications")
+}
