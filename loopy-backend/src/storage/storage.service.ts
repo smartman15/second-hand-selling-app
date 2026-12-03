@@ -198,7 +198,10 @@ export class StorageService {
     return data.publicUrl;
   }
 
-  async deleteItemImageByUrl(imageUrl: string): Promise<void> {
+  async deleteItemImageByUrl(
+    imageUrl: string,
+    expectedPrefix?: string,
+  ): Promise<void> {
     if (!this.isConfigured()) {
       return;
     }
@@ -228,7 +231,8 @@ export class StorageService {
 
     if (
       !decodedPath ||
-      decodedPath.split('/').some((segment) => segment === '..')
+      decodedPath.split(/[/\\]/).some((segment) => segment === '..') ||
+      (expectedPrefix && !decodedPath.startsWith(expectedPrefix))
     ) {
       return;
     }

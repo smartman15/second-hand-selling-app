@@ -467,9 +467,18 @@ export class ItemsService {
     await this.ensureOwnedItem(itemId, ownerId);
     const trimmedUrl = dto.imageUrl.trim();
     if (!/^https?:\/\//i.test(trimmedUrl)) {
+      const expectedPrefix = `items/${itemId}/`;
+      let decodedUrl: string;
+      try {
+        decodedUrl = decodeURIComponent(trimmedUrl);
+      } catch {
+        throw new BadRequestException('Invalid item image storage path');
+      }
       if (
-        !trimmedUrl.startsWith(`items/${itemId}/`) ||
-        trimmedUrl.split('/').some((segment) => segment === '..')
+        /[?#\\]/.test(decodedUrl) ||
+        !decodedUrl.startsWith(expectedPrefix) ||
+        decodedUrl.length <= expectedPrefix.length ||
+        decodedUrl.split(/[/\\]/).some((segment) => segment === '..')
       ) {
         throw new BadRequestException('Invalid item image storage path');
       }
@@ -500,7 +509,10 @@ export class ItemsService {
       throw new NotFoundException('Item image not found');
     }
     await this.prisma.itemImage.delete({ where: { imageId } });
-    await this.storageService?.deleteItemImageByUrl(existing.imageUrl);
+    await this.storageService?.deleteItemImageByUrl(
+      existing.imageUrl,
+      `items/${itemId}/`,
+    );
   }
 
   async addSpecification(

@@ -323,4 +323,32 @@ describe('StorageService & Storage Integration', () => {
     );
     expect(penUrl.isLegacyUrl).toBe(false);
   });
+
+  it('refuses cross-item Supabase Storage deletion via full public URL and rejects percent-encoded traversal in addImage', async () => {
+    // Cross-item deletion via full public URL must NOT remove another item's object
+    const otherItemId = '99999999-9999-4999-8999-999999999999';
+    prismaMock.item.findUnique.mockResolvedValue({ itemId, ownerId });
+    prismaMock.itemImage.findFirst.mockResolvedValue({
+      imageId,
+      itemId,
+      imageUrl: `https://example.supabase.co/storage/v1/object/public/item-images/items/${otherItemId}/victim.jpg`,
+    });
+
+    bucketMock.remove.mockClear();
+    await itemsService.removeImage(ownerId, itemId, imageId);
+    expect(bucketMock.remove).not.toHaveBeenCalled();
+
+    // Percent-encoded traversal and empty filename suffix must be rejected in addImage
+    await expect(
+      itemsService.addImage(ownerId, itemId, {
+        imageUrl: `items/${itemId}/%2e%2e/${otherItemId}/evil.jpg`,
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    await expect(
+      itemsService.addImage(ownerId, itemId, {
+        imageUrl: `items/${itemId}/`,
+      }),
+    ).rejects.toThrow(BadRequestException);
+  });
 });

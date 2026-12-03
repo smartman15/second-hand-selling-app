@@ -217,7 +217,12 @@ async function main() {
       (obj) => obj.name === fileName,
     );
 
-    if (delImgRes.status === 204 && dbImgCount === 0 && !stillInBucket) {
+    if (
+      delImgRes.status === 204 &&
+      dbImgCount === 0 &&
+      !listAfterDel.error &&
+      !stillInBucket
+    ) {
       record(
         'Priority 2: DELETE Item Image (DB + Supabase item-images bucket)',
         'PASS',
@@ -227,7 +232,7 @@ async function main() {
       record(
         'Priority 2: DELETE Item Image (DB + Supabase item-images bucket)',
         'FAIL',
-        `HTTP ${delImgRes.status}, dbCount=${dbImgCount}, stillInBucket=${stillInBucket}`,
+        `HTTP ${delImgRes.status}, dbCount=${dbImgCount}, listError=${listAfterDel.error?.message ?? 'none'}, stillInBucket=${stillInBucket}`,
       );
     }
 

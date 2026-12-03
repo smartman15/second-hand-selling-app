@@ -11,7 +11,7 @@
 
 | Verification Gate | Command | Result | Details |
 | :--- | :--- | :--- | :--- |
-| Unit & HTTP Controller Tests | `npm test` | **PASS** | **25/25** test files, **120/120** tests passed (`0` failed) |
+| Unit & HTTP Controller Tests | `npm test` | **PASS** | **25/25** test files, **121/121** tests passed (`0` failed) |
 | End-to-End Business Flow Tests | `npm run test:e2e` | **PASS** | **3/3** E2E suites, **10/10** full-stack scenarios passed (`0` failed) |
 | Static Analysis (Lint) | `npm run lint` | **PASS** | `oxlint src/ test/` — **0 warnings, 0 errors** across 141 files |
 | Production Build | `npm run build` | **PASS** | `nest build` exited with code `0` |
@@ -24,7 +24,7 @@
 
 | Module | % Stmts | % Branch | % Funcs | % Lines | Notes |
 | :--- | ---: | ---: | ---: | ---: | :--- |
-| **All files (Unit)** | **65.23** | **43.76** | **55.45** | **65.62** | 25 unit/controller suites (120 tests) |
+| **All files (Unit)** | **65.23** | **43.76** | **55.45** | **65.62** | 25 unit/controller suites (121 tests) |
 | `src/auth` | 100.00 | 94.73 | 100.00 | 100.00 | Register, login, refresh rotation, logout, guards |
 | `src/notifications` | 100.00 | 81.81 | 100.00 | 100.00 | New unit + HTTP controller suites added |
 | `src/penalties` | 96.77 | 85.71 | 100.00 | 96.77 | New unit + HTTP controller suites added |
@@ -51,7 +51,7 @@
 | :---: | :--- | :--- | :--- | :--- |
 | 1 | **Critical** | `loopy-backend/package.json`, `prisma/schema.prisma`, `src/app.module.ts` | Merge commit `2885b55` dropped `@supabase/supabase-js`, omitted `MeetupProposal` and 7 `meetup*` columns on `Order`/`Rental` from `schema.prisma`, and only mounted 6 of 20 modules in `AppModule`. | Installed `@supabase/supabase-js`, removed unused `@swc/core`/`unplugin-swc`, synced `schema.prisma` with migration `20261202170000_add_meetup_and_cod_fields`, regenerated Prisma client, and registered all 20 modules in `AppModule`. Verified via `test/app.e2e-spec.ts` and `nest build` (commit `67178e6`). |
 | 2 | **Important** | `src/storage/storage.service.ts` | `deleteItemImageByUrl` did not strip `?query`/`#hash` fragments, did not `decodeURIComponent`, and did not reject `..` traversal segments; relative item image paths also lacked normalization to public URLs. | Added `resolveItemImagePublicUrl` and hardened `deleteItemImageByUrl` to strip query/hash, decode URI components, and ignore `..` segments. Added unit regression tests (commit `6c7d54e`). |
-| 3 | **Important** | `src/items/items.service.ts` & `src/payments/payments.service.ts` | Relative storage paths submitted to `POST /items/:itemId/images` and `POST /payments` were not scoped to the caller's resource prefix (`items/${itemId}/` and `payments/${userId}/`), enabling cross-resource path references. | Enforced strict prefix & no-`..` checks in `ItemsService.addImage` and `PaymentsService.submitPayment`, normalizing relative item image paths to full public URLs. Added TDD regression tests (commit `6c7d54e`). |
+| 3 | **Important** | `src/items/items.service.ts`, `src/payments/payments.service.ts`, `src/storage/storage.service.ts` | Relative storage paths submitted to `POST /items/:itemId/images` and `POST /payments` were not scoped or URI-decoded (allowing cross-prefix or `%2e%2e` traversal), and `removeImage` did not pass an item prefix to `deleteItemImageByUrl` (enabling cross-item storage deletion via full public URLs). | Enforced decoded prefix, no-`..`, no-`?`/`#`/`\`, and non-empty filename checks in `ItemsService.addImage` and `PaymentsService.assertValidProofUrl`; added `expectedPrefix` enforcement in `StorageService.deleteItemImageByUrl` (`items/${itemId}/` from `removeImage`). Added TDD regression tests (commits `6c7d54e` and review fix commit). |
 | 4 | **Important** | `src/payments/payments.service.ts` | `PaymentsService.findOneForUser` (and `getProofDownloadUrl`) only checked `order.ownerId` and `rental.ownerId`, returning `403 Forbidden` when the item owner inspected an extension or penalty payment. | Expanded Prisma `include` and `relatedOwnerId` resolution to include `rentalExtension.rental.ownerId` and `penalty.rental.ownerId`. Verified in unit tests and Flows 3 & 4 E2E (commit `6c7d54e`). |
 | 5 | **Important** | `src/notifications/notifications.controller.ts` | Global `ValidationPipe({ transform: true })` coerced `@Query('unreadOnly', new ParseBoolPipe({ optional: true })) unreadOnly?: boolean` via `Boolean('invalid') -> true` before `ParseBoolPipe` ran, causing `?unreadOnly=invalid` to return `200 OK` instead of `400 Bad Request`. | Typed parameter as `boolean | string` so `ValidationPipe` preserves the raw query string for `ParseBoolPipe` validation, and checked `unreadOnly === true`. Verified in `notifications.controller.spec.ts` (commit `2d6291b`). |
 
@@ -90,4 +90,4 @@
 
 ## 4. Readiness Verdict
 
-All automated unit/controller suites (**25/25 files, 120/120 tests**), end-to-end business flow suites (**3/3 files, 10/10 scenarios**), static analysis (**0 warnings, 0 errors**), production build, and live external integration checks (**7/7 PASS** against Supabase PostgreSQL, Supabase Storage, Nominatim, and OSRM) have passed with zero unresolved critical or high-severity bugs. The Loopy backend is ready for Android frontend integration.
+All automated unit/controller suites (**25/25 files, 121/121 tests**), end-to-end business flow suites (**3/3 files, 10/10 scenarios**), static analysis (**0 warnings, 0 errors**), production build, and live external integration checks (**7/7 PASS** against Supabase PostgreSQL, Supabase Storage, Nominatim, and OSRM) have passed with zero unresolved critical or high-severity bugs. The Loopy backend is ready for Android frontend integration.

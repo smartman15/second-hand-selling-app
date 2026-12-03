@@ -340,5 +340,23 @@ describe('PaymentsService & PaymentsExpirationService', () => {
         proofUrl: `payments/${userId}/../stolen.jpg`,
       }),
     ).rejects.toThrow(BadRequestException);
+
+    await expect(
+      paymentsService.submitPayment(userId, {
+        orderId,
+        paymentMethod: 'BANK_TRANSFER',
+        paymentAmount: 250000,
+        proofUrl: `payments/${userId}/%2e%2e/${ownerId}/stolen.jpg`,
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    await expect(
+      paymentsService.submitPayment(userId, {
+        orderId,
+        paymentMethod: 'BANK_TRANSFER',
+        paymentAmount: 250000,
+        proofUrl: `payments/${userId}/`,
+      }),
+    ).rejects.toThrow(BadRequestException);
   });
 });

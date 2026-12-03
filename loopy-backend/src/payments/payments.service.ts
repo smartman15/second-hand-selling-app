@@ -186,9 +186,18 @@ export class PaymentsService {
     if (/^https?:\/\//i.test(trimmed)) {
       return;
     }
+    const expectedPrefix = `payments/${userId}/`;
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(trimmed);
+    } catch {
+      throw new BadRequestException('Invalid payment proof storage path');
+    }
     if (
-      !trimmed.startsWith(`payments/${userId}/`) ||
-      trimmed.split('/').some((segment) => segment === '..')
+      /[?#\\]/.test(decoded) ||
+      !decoded.startsWith(expectedPrefix) ||
+      decoded.length <= expectedPrefix.length ||
+      decoded.split(/[/\\]/).some((segment) => segment === '..')
     ) {
       throw new BadRequestException('Invalid payment proof storage path');
     }
