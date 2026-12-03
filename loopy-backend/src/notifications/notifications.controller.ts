@@ -20,11 +20,11 @@ export class NotificationsController {
   findAll(
     @CurrentUser() user: AuthenticatedUser,
     @Query('unreadOnly', new ParseBoolPipe({ optional: true }))
-    unreadOnly?: boolean,
+    unreadOnly?: boolean | string,
   ): Promise<NotificationResponseDto[]> {
     return this.notificationsService.findAllForUser(
       user.userId,
-      Boolean(unreadOnly),
+      unreadOnly === true,
     );
   }
 
