@@ -13,6 +13,10 @@ import {
 } from '../../src/maps/dto/maps.dto.js';
 import { MapsService } from '../../src/maps/maps.service.js';
 import { PrismaService } from '../../src/prisma/prisma.service.js';
+import {
+  SignedDownloadUrlResponseDto,
+  SignedUploadUrlResponseDto,
+} from '../../src/storage/dto/storage.dto.js';
 import { StorageService } from '../../src/storage/storage.service.js';
 
 type Row = Record<string, any>;
@@ -662,24 +666,10 @@ function createPrismaError(code: string, target?: string[]): Error {
   return err;
 }
 
-const ALLOWED_IMAGE_MIME_TYPES = new Set([
-  'image/jpeg',
-  'image/png',
-  'image/webp',
-]);
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 const FAKE_SUPABASE_URL = 'https://e2e-test.supabase.co';
 const ITEM_IMAGES_BUCKET = 'item-images';
 const PAYMENT_PROOFS_BUCKET = 'payment-proofs';
-
-function sanitizeFileName(fileName: string): string {
-  const base = fileName.split(/[\\/]/).pop() ?? 'file.jpg';
-  const cleaned = base
-    .replace(/[^a-zA-Z0-9._-]/g, '_')
-    .replace(/^\.+/, '')
-    .slice(0, 80);
-  return cleaned.length > 0 ? cleaned : 'file.jpg';
-}
 
 export async function createInMemoryBackendHarness(): Promise<BackendTestHarness> {
   process.env.JWT_SECRET ??= 'e2e-test-access-secret-key';
@@ -1080,80 +1070,71 @@ export async function createInMemoryBackendHarness(): Promise<BackendTestHarness
     return Promise.all(input);
   });
 
-  const validateImageUpload = (contentType: string, fileSizeBytes?: number) => {
-    if (!ALLOWED_IMAGE_MIME_TYPES.has(contentType)) {
+  const MIME_TO_EXT: Record<string, string> = {
+    'image/jpeg': 'jpg',
+    'image/png': 'png',
+    'image/webp': 'webp',
+  };
+
+  const validateImageUpload = (mimeType: string, fileSize: number): string => {
+    const ext = MIME_TO_EXT[mimeType.trim().toLowerCase()];
+    if (!ext) {
       throw new BadRequestException(
         'Unsupported file type. Allowed types: image/jpeg, image/png, image/webp',
       );
     }
-    if (
-      fileSizeBytes !== undefined &&
-      (fileSizeBytes <= 0 || fileSizeBytes > MAX_UPLOAD_BYTES)
-    ) {
+    if (!Number.isFinite(fileSize) || fileSize <= 0 || fileSize > MAX_UPLOAD_BYTES) {
       throw new BadRequestException(
         'File size must be between 1 byte and 5 MB',
       );
     }
+    return ext;
   };
 
   const storageMock: Partial<StorageService> = {
     isConfigured: vi.fn().mockReturnValue(true),
     createItemImageUploadUrl: vi.fn(
-      async (
-        itemId: string,
-        fileName: string,
-        contentType: string,
-        fileSizeBytes?: number,
-      ) => {
-        validateImageUpload(contentType, fileSizeBytes);
-        const path = `items/${itemId}/${randomUUID()}-${sanitizeFileName(fileName)}`;
+      async (itemId: string, mimeType: string, fileSize: number) => {
+        const ext = validateImageUpload(mimeType, fileSize);
+        const path = `items/${itemId}/${randomUUID()}.${ext}`;
         buckets.itemImages.add(path);
-        return {
-          bucket: ITEM_IMAGES_BUCKET,
-          path,
-          uploadUrl: `${FAKE_SUPABASE_URL}/storage/v1/upload/sign/${ITEM_IMAGES_BUCKET}/${path}?token=mock-token`,
+        return new SignedUploadUrlResponseDto({
+          signedUrl: `${FAKE_SUPABASE_URL}/storage/v1/upload/sign/${ITEM_IMAGES_BUCKET}/${path}?token=mock-token`,
           token: 'mock-token',
+          path,
           publicUrl: `${FAKE_SUPABASE_URL}/storage/v1/object/public/${ITEM_IMAGES_BUCKET}/${path}`,
           expiresInSeconds: 7200,
-        };
+        });
       },
     ),
     createPaymentProofUploadUrl: vi.fn(
-      async (
-        userId: string,
-        fileName: string,
-        contentType: string,
-        fileSizeBytes?: number,
-      ) => {
-        validateImageUpload(contentType, fileSizeBytes);
-        const path = `payments/${userId}/${randomUUID()}-${sanitizeFileName(fileName)}`;
+      async (userId: string, mimeType: string, fileSize: number) => {
+        const ext = validateImageUpload(mimeType, fileSize);
+        const path = `payments/${userId}/${randomUUID()}.${ext}`;
         buckets.paymentProofs.add(path);
-        return {
-          bucket: PAYMENT_PROOFS_BUCKET,
-          path,
-          uploadUrl: `${FAKE_SUPABASE_URL}/storage/v1/upload/sign/${PAYMENT_PROOFS_BUCKET}/${path}?token=mock-token`,
+        return new SignedUploadUrlResponseDto({
+          signedUrl: `${FAKE_SUPABASE_URL}/storage/v1/upload/sign/${PAYMENT_PROOFS_BUCKET}/${path}?token=mock-token`,
           token: 'mock-token',
-          publicUrl: null,
+          path,
           expiresInSeconds: 7200,
-        };
+        });
       },
     ),
-    createPaymentProofDownloadUrl: vi.fn(
-      async (proofUrlOrPath: string, expiresInSeconds = 300) => {
-        if (/^https?:\/\//i.test(proofUrlOrPath)) {
-          return {
-            url: proofUrlOrPath,
-            expiresInSeconds: null,
-            isLegacyUrl: true,
-          };
-        }
-        return {
-          url: `${FAKE_SUPABASE_URL}/storage/v1/object/sign/${PAYMENT_PROOFS_BUCKET}/${proofUrlOrPath}?token=mock-download-token`,
-          expiresInSeconds,
-          isLegacyUrl: false,
-        };
-      },
-    ),
+    createPaymentProofDownloadUrl: vi.fn(async (proofUrlOrPath: string) => {
+      const trimmed = proofUrlOrPath.trim();
+      if (/^https?:\/\//i.test(trimmed)) {
+        return new SignedDownloadUrlResponseDto({
+          signedUrl: trimmed,
+          expiresInSeconds: null,
+          isLegacyUrl: true,
+        });
+      }
+      return new SignedDownloadUrlResponseDto({
+        signedUrl: `${FAKE_SUPABASE_URL}/storage/v1/object/sign/${PAYMENT_PROOFS_BUCKET}/${trimmed}?token=mock-download-token`,
+        expiresInSeconds: 300,
+        isLegacyUrl: false,
+      });
+    }),
     resolveItemImagePublicUrl: vi.fn((imageUrlOrPath: string) => {
       if (/^https?:\/\//i.test(imageUrlOrPath)) {
         return imageUrlOrPath;
@@ -1207,7 +1188,7 @@ export async function createInMemoryBackendHarness(): Promise<BackendTestHarness
           longitude: input.longitude ?? 106.8456,
         }),
     ),
-    getDistance: vi.fn(
+    getDistanceMatrix: vi.fn(
       async () =>
         new DistanceEstimateDto({
           distanceMeters: 5200,
