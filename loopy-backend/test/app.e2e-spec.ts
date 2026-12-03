@@ -6,7 +6,7 @@ import { AppModule } from './../src/app.module.js';
 import { PrismaService } from './../src/prisma/prisma.service.js';
 import { setupApp } from './../src/common/setup-app.js';
 
-describe('AppController (e2e)', () => {
+describe('AppController & Module Mounting (e2e)', () => {
   let app: INestApplication<App>;
 
   beforeAll(() => {
@@ -22,6 +22,10 @@ describe('AppController (e2e)', () => {
       .useValue({
         $connect: vi.fn(),
         $disconnect: vi.fn(),
+        item: {
+          findMany: vi.fn().mockResolvedValue([]),
+          count: vi.fn().mockResolvedValue(0),
+        },
       })
       .compile();
 
@@ -39,6 +43,12 @@ describe('AppController (e2e)', () => {
 
   it('/ (GET) without /api/v1 prefix returns 404', () => {
     return request(app.getHttpServer()).get('/').expect(404);
+  });
+
+  it('mounts merged modules (items, orders, notifications) under /api/v1', async () => {
+    await request(app.getHttpServer()).get('/api/v1/items').expect(200);
+    await request(app.getHttpServer()).post('/api/v1/orders').expect(401);
+    await request(app.getHttpServer()).get('/api/v1/notifications').expect(401);
   });
 
   afterEach(async () => {
