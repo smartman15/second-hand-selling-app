@@ -321,4 +321,24 @@ describe('PaymentsService & PaymentsExpirationService', () => {
       data: { itemStatus: ItemStatus.AVAILABLE },
     });
   });
+
+  it('rejects cross-user or traversal relative proofUrl in submitPayment', async () => {
+    await expect(
+      paymentsService.submitPayment(userId, {
+        orderId,
+        paymentMethod: 'BANK_TRANSFER',
+        paymentAmount: 250000,
+        proofUrl: `payments/${ownerId}/stolen.jpg`,
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    await expect(
+      paymentsService.submitPayment(userId, {
+        orderId,
+        paymentMethod: 'BANK_TRANSFER',
+        paymentAmount: 250000,
+        proofUrl: `payments/${userId}/../stolen.jpg`,
+      }),
+    ).rejects.toThrow(BadRequestException);
+  });
 });

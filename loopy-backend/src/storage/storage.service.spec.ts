@@ -238,4 +238,89 @@ describe('StorageService & Storage Integration', () => {
     });
     expect(bucketMock.remove).toHaveBeenCalledWith([objectPath]);
   });
+
+  it('strips query/hash and decodes URI segments in deleteItemImageByUrl and ignores traversal paths', async () => {
+    await storageService.deleteItemImageByUrl(
+      `https://example.supabase.co/storage/v1/object/public/item-images/items/${itemId}/my%20shoe.jpg?t=123#view`,
+    );
+    expect(bucketMock.remove).toHaveBeenCalledWith([
+      `items/${itemId}/my shoe.jpg`,
+    ]);
+
+    bucketMock.remove.mockClear();
+    await storageService.deleteItemImageByUrl(
+      `items/${itemId}/../secret.jpg`,
+    );
+    expect(bucketMock.remove).not.toHaveBeenCalled();
+  });
+
+  it('normalizes valid relative item image path to public URL and rejects cross-item or traversal paths in addImage', async () => {
+    prismaMock.item.findUnique.mockResolvedValue({ itemId, ownerId });
+
+    await expect(
+      itemsService.addImage(ownerId, itemId, {
+        imageUrl: `items/${otherUserId}/pic.jpg`,
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    await expect(
+      itemsService.addImage(ownerId, itemId, {
+        imageUrl: `items/${itemId}/../evil.jpg`,
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    prismaMock.itemImage.create = vi.fn().mockImplementation(
+      async ({ data }: { data: { itemId: string; imageUrl: string } }) => ({
+        imageId,
+        ...data,
+      }),
+    );
+
+    const added = await itemsService.addImage(ownerId, itemId, {
+      imageUrl: `items/${itemId}/photo.jpg`,
+    });
+
+    expect(added.imageUrl).toBe(
+      `https://example.supabase.co/storage/v1/object/public/item-images/items/${itemId}/photo.jpg`,
+    );
+  });
+
+  it('allows item owner to access proof download URL for extension and penalty payments', async () => {
+    const ownerCaller = {
+      userId: ownerId,
+      username: 'owner',
+      email: 'owner@example.com',
+      role: Role.USER,
+    };
+
+    prismaMock.payment.findUnique.mockResolvedValueOnce({
+      paymentId,
+      userId: otherUserId,
+      proofUrl: `payments/${otherUserId}/ext.jpg`,
+      order: null,
+      rental: null,
+      rentalExtension: { rental: { ownerId } },
+      penalty: null,
+    });
+    const extUrl = await paymentsService.getProofDownloadUrl(
+      paymentId,
+      ownerCaller,
+    );
+    expect(extUrl.isLegacyUrl).toBe(false);
+
+    prismaMock.payment.findUnique.mockResolvedValueOnce({
+      paymentId,
+      userId: otherUserId,
+      proofUrl: `payments/${otherUserId}/pen.jpg`,
+      order: null,
+      rental: null,
+      rentalExtension: null,
+      penalty: { rental: { ownerId } },
+    });
+    const penUrl = await paymentsService.getProofDownloadUrl(
+      paymentId,
+      ownerCaller,
+    );
+    expect(penUrl.isLegacyUrl).toBe(false);
+  });
 });

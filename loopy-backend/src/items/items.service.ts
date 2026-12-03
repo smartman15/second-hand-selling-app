@@ -465,10 +465,23 @@ export class ItemsService {
     dto: AddItemImageDto,
   ): Promise<ItemImageResponseDto> {
     await this.ensureOwnedItem(itemId, ownerId);
+    const trimmedUrl = dto.imageUrl.trim();
+    if (!/^https?:\/\//i.test(trimmedUrl)) {
+      if (
+        !trimmedUrl.startsWith(`items/${itemId}/`) ||
+        trimmedUrl.split('/').some((segment) => segment === '..')
+      ) {
+        throw new BadRequestException('Invalid item image storage path');
+      }
+    }
+
+    const normalizedUrl =
+      this.storageService?.resolveItemImagePublicUrl(trimmedUrl) ?? trimmedUrl;
+
     const created = await this.prisma.itemImage.create({
       data: {
         itemId,
-        imageUrl: dto.imageUrl,
+        imageUrl: normalizedUrl,
       },
     });
     return new ItemImageResponseDto(created);

@@ -187,33 +187,59 @@ export class StorageService {
     });
   }
 
+  resolveItemImagePublicUrl(imageUrlOrPath: string): string {
+    const trimmed = imageUrlOrPath.trim();
+    if (/^https?:\/\//i.test(trimmed) || !this.isConfigured()) {
+      return trimmed;
+    }
+
+    const bucket = this.getItemImagesBucket();
+    const { data } = this.getClient().storage.from(bucket).getPublicUrl(trimmed);
+    return data.publicUrl;
+  }
+
   async deleteItemImageByUrl(imageUrl: string): Promise<void> {
     if (!this.isConfigured()) {
       return;
     }
 
     const bucket = this.getItemImagesBucket();
+    const cleanUrl = imageUrl.trim().split(/[?#]/)[0] ?? '';
     const marker = `/storage/v1/object/public/${bucket}/`;
     let objectPath: string | null = null;
 
-    const markerIdx = imageUrl.indexOf(marker);
+    const markerIdx = cleanUrl.indexOf(marker);
     if (markerIdx !== -1) {
-      objectPath = imageUrl.slice(markerIdx + marker.length);
-    } else if (imageUrl.startsWith('items/')) {
-      objectPath = imageUrl;
+      objectPath = cleanUrl.slice(markerIdx + marker.length);
+    } else if (cleanUrl.startsWith('items/')) {
+      objectPath = cleanUrl;
     }
 
     if (!objectPath) {
       return;
     }
 
+    let decodedPath: string;
+    try {
+      decodedPath = decodeURIComponent(objectPath);
+    } catch {
+      return;
+    }
+
+    if (
+      !decodedPath ||
+      decodedPath.split('/').some((segment) => segment === '..')
+    ) {
+      return;
+    }
+
     const { error } = await this.getClient()
       .storage.from(bucket)
-      .remove([objectPath]);
+      .remove([decodedPath]);
 
     if (error) {
       this.logger.warn(
-        `Failed to delete item image "${objectPath}" from Supabase Storage: ${error.message}`,
+        `Failed to delete item image "${decodedPath}" from Supabase Storage: ${error.message}`,
       );
     }
   }

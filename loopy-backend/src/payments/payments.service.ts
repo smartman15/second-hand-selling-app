@@ -181,11 +181,25 @@ export class PaymentsService {
     return this.storageService.createPaymentProofDownloadUrl(payment.proofUrl);
   }
 
+  private assertValidProofUrl(userId: string, proofUrl: string): void {
+    const trimmed = proofUrl.trim();
+    if (/^https?:\/\//i.test(trimmed)) {
+      return;
+    }
+    if (
+      !trimmed.startsWith(`payments/${userId}/`) ||
+      trimmed.split('/').some((segment) => segment === '..')
+    ) {
+      throw new BadRequestException('Invalid payment proof storage path');
+    }
+  }
+
   async submitPayment(
     userId: string,
     dto: CreatePaymentDto,
   ): Promise<PaymentResponseDto> {
     this.assertSingleTarget(dto);
+    this.assertValidProofUrl(userId, dto.proofUrl);
     const now = new Date();
 
     const created = await this.prisma.$transaction(async (tx) => {
@@ -421,6 +435,12 @@ export class PaymentsService {
       include: {
         order: { select: { ownerId: true } },
         rental: { select: { ownerId: true } },
+        rentalExtension: {
+          select: { rental: { select: { ownerId: true } } },
+        },
+        penalty: {
+          select: { rental: { select: { ownerId: true } } },
+        },
       },
     });
     if (!payment) {
@@ -428,7 +448,11 @@ export class PaymentsService {
     }
 
     const relatedOwnerId =
-      payment.order?.ownerId ?? payment.rental?.ownerId ?? null;
+      payment.order?.ownerId ??
+      payment.rental?.ownerId ??
+      payment.rentalExtension?.rental?.ownerId ??
+      payment.penalty?.rental?.ownerId ??
+      null;
     if (
       user.role !== Role.ADMIN &&
       payment.userId !== user.userId &&
