@@ -1029,7 +1029,7 @@ export async function createInMemoryBackendHarness(): Promise<BackendTestHarness
       }),
       deleteMany: vi.fn(async (args?: any) => {
         let count = 0;
-        for (const [id, row] of [...store.entries()]) {
+        for (const [id, row] of store.entries()) {
           if (matchesWhere(model, row, args?.where)) {
             store.delete(id);
             count += 1;
