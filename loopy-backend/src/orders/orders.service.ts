@@ -148,9 +148,7 @@ export class OrdersService {
       const totalPayment = orderPrice;
       const meetupDeadline = new Date(now.getTime() + PAYMENT_WINDOW_MS);
       const paymentDeadline = new Date(now.getTime() + PAYMENT_WINDOW_MS);
-      const initialMeetupStatus = dto.meetupLocation
-        ? MeetupStatus.PROPOSED
-        : MeetupStatus.PENDING;
+      const initialMeetupStatus = MeetupStatus.AGREED;
 
       await tx.item.update({
         where: { itemId: item.itemId },

@@ -264,9 +264,7 @@ export class RentalsService {
       const now = new Date();
       const meetupDeadline = new Date(now.getTime() + PAYMENT_WINDOW_MS);
       const paymentDeadline = new Date(now.getTime() + PAYMENT_WINDOW_MS);
-      const initialMeetupStatus = dto.meetupLocation
-        ? MeetupStatus.PROPOSED
-        : MeetupStatus.PENDING;
+      const initialMeetupStatus = MeetupStatus.AGREED;
 
       const rental = await tx.rental.create({
         data: {

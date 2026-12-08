@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
@@ -33,12 +35,19 @@ import androidx.compose.ui.unit.sp
 import com.example.mtsaol.ui.navigation.BottomTab
 import com.example.mtsaol.ui.theme.LoopyDarkTeal
 import com.example.mtsaol.ui.theme.LoopyTextMuted
+import com.example.mtsaol.ui.viewmodel.ActiveMode
 
 @Composable
 fun AppBottomBar(
     selectedTab: BottomTab,
+    activeMode: ActiveMode = ActiveMode.BUYER,
     onSelectTab: (BottomTab) -> Unit
 ) {
+    val visibleTabs = if (activeMode == ActiveMode.OWNER) {
+        listOf(BottomTab.HOME, BottomTab.MY_LISTINGS, BottomTab.POST, BottomTab.ACTIVITY, BottomTab.PROFILE)
+    } else {
+        listOf(BottomTab.HOME, BottomTab.EXPLORE, BottomTab.ACTIVITY, BottomTab.PROFILE)
+    }
     Surface(
         color = Color.White,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
@@ -52,7 +61,7 @@ fun AppBottomBar(
             horizontalArrangement = Arrangement.SpaceAround,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            BottomTab.entries.forEach { tab ->
+            visibleTabs.forEach { tab ->
                 val isSelected = selectedTab == tab
 
                 if (tab == BottomTab.POST) {
@@ -92,6 +101,7 @@ fun AppBottomBar(
                         } else {
                             val iconVector = when (tab) {
                                 BottomTab.HOME -> if (isSelected) Icons.Filled.Home else Icons.Outlined.Home
+                                BottomTab.MY_LISTINGS -> if (isSelected) Icons.AutoMirrored.Filled.List else Icons.AutoMirrored.Outlined.List
                                 BottomTab.ACTIVITY -> Icons.Outlined.DateRange
                                 BottomTab.PROFILE -> if (isSelected) Icons.Filled.Person else Icons.Outlined.Person
                                 else -> Icons.Outlined.Home

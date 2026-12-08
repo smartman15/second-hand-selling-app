@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -38,6 +39,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -57,10 +59,13 @@ import com.example.mtsaol.ui.theme.LoopyDarkTeal
 import com.example.mtsaol.ui.theme.LoopyInputBorder
 import com.example.mtsaol.ui.theme.LoopyMintBorder
 import com.example.mtsaol.ui.theme.LoopyMintSoft
+import com.example.mtsaol.ui.theme.LoopyRedText
 import com.example.mtsaol.ui.theme.LoopyStarYellow
 import com.example.mtsaol.ui.theme.LoopyTextBody
 import com.example.mtsaol.ui.theme.LoopyTextDark
 import com.example.mtsaol.ui.theme.LoopyTextMuted
+import com.example.mtsaol.data.remote.ItemReviewsSummaryDto
+import com.example.mtsaol.data.remote.NetworkResult
 import com.example.mtsaol.ui.viewmodel.MainViewModel
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -83,9 +88,41 @@ fun RatingReviewScreen(
     viewModel: MainViewModel,
     onBack: () -> Unit
 ) {
-    val allReviews by viewModel.reviews.collectAsState()
     val items by viewModel.items.collectAsState()
     val currentUser by viewModel.currentUser.collectAsState()
+    val myOrders by viewModel.myOrders.collectAsState()
+    val myRentals by viewModel.myRentals.collectAsState()
+
+    var reviewsSummary by remember { mutableStateOf<ItemReviewsSummaryDto?>(null) }
+    var isLoading by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var isSubmitting by remember { mutableStateOf(false) }
+    var submitError by remember { mutableStateOf<String?>(null) }
+
+    val completedOrder = remember(myOrders, itemId) {
+        myOrders.firstOrNull { order -> order.itemId == itemId && order.orderStatus == "COMPLETED" }
+    }
+    val completedRental = remember(myRentals, itemId) {
+        myRentals.firstOrNull { rental -> rental.itemId == itemId && rental.rentalStatus == "COMPLETED" }
+    }
+    val canSubmitReview = completedOrder != null || completedRental != null
+
+    fun loadReviews() {
+        if (itemId.isBlank()) return
+        isLoading = true
+        errorMessage = null
+        viewModel.fetchItemReviews(itemId) { res ->
+            isLoading = false
+            when (res) {
+                is NetworkResult.Success -> reviewsSummary = res.data
+                is NetworkResult.Error -> errorMessage = res.message
+            }
+        }
+    }
+
+    LaunchedEffect(itemId) {
+        loadReviews()
+    }
 
     var selectedRoleTab by remember { mutableIntStateOf(0) } // 0: Sebagai Pemilik, 1: Sebagai Penyewa
     var selectedStarFilter by remember { mutableIntStateOf(0) } // 0: Semua, 5, 4, 3
@@ -97,58 +134,24 @@ fun RatingReviewScreen(
 
     val dateFormatter = remember { SimpleDateFormat("dd MMM yyyy", Locale("id", "ID")) }
 
-    val sampleFallback = remember {
-        mutableStateListOf(
-            SampleUiReview(
-                id = "rev_1",
-                initials = "AR",
-                name = "Ayu R.",
-                dateLabel = "12 Okt 2026",
-                productName = "Fujifilm X-T30 II",
-                rating = 5,
-                comment = "Kamera datang bersih, baterai terisi penuh, dan pengiriman sangat cepat. Cocok untuk pemakaian harian dan hasilnya sangat memuaskan.",
-                asOwner = true
-            ),
-            SampleUiReview(
-                id = "rev_2",
-                initials = "DN",
-                name = "Dina N.",
-                dateLabel = "10 Okt 2026",
-                productName = "Macbook Air M4",
-                rating = 5,
-                comment = "Laptop ringan, performa stabil, dan layar sangat tajam. Proses pengiriman juga rapi dan komunikasi owner sangat responsif.",
-                asOwner = true
-            ),
-            SampleUiReview(
-                id = "rev_3",
-                initials = "RF",
-                name = "Rina F.",
-                dateLabel = "04 Okt 2026",
-                productName = "Sony A7C Kit",
-                rating = 4,
-                comment = "Barang sesuai deskripsi dan pengembalian mudah tepat waktu.",
-                asOwner = false
-            )
-        )
-    }
-
-    val combinedReviews = remember(allReviews, items, sampleFallback.size) {
-        val mapped = allReviews.map { rev ->
-            val prod = items.find { it.id == rev.itemId }?.title ?: "Fujifilm X-T30 II"
-            val init = rev.reviewerName.trim().split(" ").take(2)
+    val combinedReviews = remember(reviewsSummary, items, itemId) {
+        val prod = items.find { it.id == itemId }?.title ?: "Produk Loopy"
+        reviewsSummary?.reviews.orEmpty().map { rev ->
+            val reviewerName = rev.user?.name?.ifBlank { rev.user.username } ?: "Pengguna"
+            val init = reviewerName.trim().split(" ").take(2)
                 .mapNotNull { it.firstOrNull()?.uppercaseChar() }.joinToString("").ifEmpty { "LP" }
+            val dateLabel = rev.createdAt.take(10).ifBlank { dateFormatter.format(Date()) }
             SampleUiReview(
-                id = rev.id,
+                id = rev.reviewId,
                 initials = init,
-                name = rev.reviewerName,
-                dateLabel = dateFormatter.format(Date(rev.createdAt)),
+                name = reviewerName,
+                dateLabel = dateLabel,
                 productName = prod,
                 rating = rev.rating,
-                comment = rev.comment,
+                comment = rev.reviewDesc.orEmpty(),
                 asOwner = true
             )
         }
-        mapped + sampleFallback
     }
 
     val displayedReviews = remember(combinedReviews, selectedRoleTab, selectedStarFilter, sortOrder) {
@@ -552,40 +555,58 @@ fun RatingReviewScreen(
                             )
                         }
                     }
+                    if (!canSubmitReview) {
+                        Text(
+                            text = "Hanya transaksi dengan status COMPLETED yang dapat diberi ulasan.",
+                            fontSize = 12.sp,
+                            color = LoopyRedText
+                        )
+                    }
+                    if (!submitError.isNullOrBlank()) {
+                        Text(
+                            text = submitError.orEmpty(),
+                            fontSize = 12.sp,
+                            color = LoopyRedText
+                        )
+                    }
                     OutlinedTextField(
                         value = commentInput,
                         onValueChange = { commentInput = it },
                         placeholder = { Text("Tulis ulasan pengalaman sewa...") },
                         minLines = 3,
+                        enabled = !isSubmitting,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
             },
             confirmButton = {
                 TextButton(
+                    enabled = canSubmitReview && !isSubmitting,
                     onClick = {
-                        if (commentInput.isNotBlank()) {
-                            val prod = items.find { it.id == itemId }?.title ?: "Fujifilm X-T30 II"
-                            val uName = currentUser?.fullName?.ifBlank { "Michelle J." } ?: "Michelle J."
-                            sampleFallback.add(
-                                0,
-                                SampleUiReview(
-                                    id = "rev_${System.currentTimeMillis()}",
-                                    initials = uName.take(2).uppercase(),
-                                    name = uName,
-                                    dateLabel = dateFormatter.format(Date()),
-                                    productName = prod,
-                                    rating = ratingInput,
-                                    comment = commentInput.trim(),
-                                    asOwner = selectedRoleTab == 0
-                                )
-                            )
-                            commentInput = ""
-                            showWriteDialog = false
+                        if (isSubmitting || !canSubmitReview) return@TextButton
+                        isSubmitting = true
+                        submitError = null
+                        viewModel.submitReviewRemote(
+                            orderId = completedOrder?.orderId,
+                            rentalId = if (completedOrder == null) completedRental?.rentalId else null,
+                            rating = ratingInput,
+                            reviewDesc = commentInput.trim().ifBlank { null }
+                        ) { res ->
+                            isSubmitting = false
+                            when (res) {
+                                is NetworkResult.Success -> {
+                                    commentInput = ""
+                                    showWriteDialog = false
+                                    loadReviews()
+                                }
+                                is NetworkResult.Error -> {
+                                    submitError = res.message
+                                }
+                            }
                         }
                     }
                 ) {
-                    Text("Kirim", fontWeight = FontWeight.Bold, color = LoopyDarkTeal)
+                    Text(if (isSubmitting) "Mengirim..." else "Kirim", fontWeight = FontWeight.Bold, color = LoopyDarkTeal)
                 }
             },
             dismissButton = {

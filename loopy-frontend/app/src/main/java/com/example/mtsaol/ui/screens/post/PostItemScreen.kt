@@ -2,6 +2,7 @@ package com.example.mtsaol.ui.screens.post
 
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -55,12 +57,17 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -84,6 +91,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.mtsaol.data.AppRepository
 import com.example.mtsaol.data.RentUnit
+import com.example.mtsaol.data.remote.CreateItemRequest
+import com.example.mtsaol.data.remote.ItemSpecDto
+import com.example.mtsaol.data.remote.UpdateItemRequest
+import com.example.mtsaol.ui.components.OsmLocationPickerDialog
 import com.example.mtsaol.ui.components.RentalItemImage
 import com.example.mtsaol.ui.theme.LoopyBgCream
 import com.example.mtsaol.ui.theme.LoopyDarkTeal
@@ -95,8 +106,15 @@ import com.example.mtsaol.ui.theme.LoopyTealMedium
 import com.example.mtsaol.ui.theme.LoopyTextBody
 import com.example.mtsaol.ui.theme.LoopyTextDark
 import com.example.mtsaol.ui.theme.LoopyTextMuted
+import com.example.mtsaol.ui.viewmodel.ItemSubmitResult
 import com.example.mtsaol.ui.viewmodel.MainViewModel
 import java.util.UUID
+
+private data class ValidationIssue(
+    val fieldKey: String,
+    val fieldLabel: String,
+    val reason: String
+)
 
 private data class RateTypeEntry(
     val id: String = UUID.randomUUID().toString(),
@@ -135,6 +153,28 @@ private fun getSpecTemplateForCategory(category: String): CategorySpecTemplate {
                 PackageContentEntry(name = "Kabel charger & adapter", qty = 1),
                 PackageContentEntry(name = "Case / Sleeve pelindung", qty = 1)
             )
+        )
+        "Fashion" -> CategorySpecTemplate(
+            labels = listOf("Size", "Color", "Material", "Style / Fit"),
+            defaults = listOf("", "", "", ""),
+            options = listOf(
+                listOf("XS", "S", "M", "L", "XL", "All Size"),
+                listOf("Black", "White", "Navy", "Beige", "Other"),
+                listOf("Cotton", "Denim", "Polyester", "Leather", "Silk"),
+                listOf("Casual", "Formal", "Streetwear", "Sport")
+            ),
+            defaultPackages = emptyList()
+        )
+        "Others" -> CategorySpecTemplate(
+            labels = listOf("Item Type", "Color / Finish", "Material", "Notes"),
+            defaults = listOf("", "", "", ""),
+            options = listOf(
+                listOf("Custom Item", "Tools", "Hobby", "Other"),
+                listOf("Black", "White", "Silver", "Multicolor"),
+                listOf("Plastic", "Metal", "Wood", "Fabric"),
+                listOf("Standard", "Complete Set", "Fragile")
+            ),
+            defaultPackages = emptyList()
         )
         "Outdoor" -> CategorySpecTemplate(
             labels = listOf("Gear type", "Capacity / Size", "Material", "Weather resistance"),
@@ -213,13 +253,38 @@ fun PostItemScreen(
     val existingItem = remember(items, editItemId) { items.find { it.id == editItemId } }
 
     var currentStep by remember { mutableIntStateOf(1) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
+    val backendCategories by viewModel.categories.collectAsState()
+    var isSubmitting by remember { mutableStateOf(false) }
+    var validationError by remember { mutableStateOf<String?>(null) }
+    var validationIssues by remember { mutableStateOf<List<ValidationIssue>>(emptyList()) }
+    var showValidationDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(validationError) {
+        val msg = validationError
+        if (!msg.isNullOrBlank()) {
+            listState.animateScrollToItem(0)
+            snackbarHostState.showSnackbar(msg)
+            validationError = null
+        }
+    }
     var publishedItemId by remember { mutableStateOf(existingItem?.id ?: UUID.randomUUID().toString()) }
 
     // Step 1 States
     var title by remember(existingItem) { mutableStateOf(existingItem?.title.orEmpty()) }
-    var brandModel by remember { mutableStateOf("") }
+    var brandModel by remember(existingItem) {
+        mutableStateOf(
+            existingItem?.specifications?.get("Brand & Model")
+                ?: existingItem?.specifications?.get("Brand")
+                ?: ""
+        )
+    }
     var category by remember(existingItem) { mutableStateOf(existingItem?.category.orEmpty()) }
-    var subcategory by remember { mutableStateOf("") }
+    var subcategory by remember(existingItem) {
+        mutableStateOf(existingItem?.specifications?.get("Subcategory").orEmpty())
+    }
     var condition by remember(existingItem) { mutableStateOf(existingItem?.condition.orEmpty()) }
     var description by remember(existingItem) { mutableStateOf(existingItem?.description.orEmpty()) }
     var stockText by remember(existingItem) { mutableStateOf((existingItem?.stock ?: 1).toString()) }
@@ -229,30 +294,22 @@ fun PostItemScreen(
     var activeStep1Dropdown by remember { mutableStateOf<String?>(null) }
 
     val primaryRate = remember { mutableStateOf<RateTypeEntry?>(null) }
-    val effectiveCategory = category.ifBlank { "Camera" }
-    val effectiveSubcategory = subcategory.ifBlank {
-        when (effectiveCategory) {
-            "Electronics" -> "Handphone"
-            "Outdoor" -> "Camping Tent"
-            "Audio & Visual" -> "Projector"
-            "Home & Living" -> "Home Appliance"
-            else -> "Mirrorless"
-        }
-    }
+    val effectiveCategory = category.ifBlank { backendCategories.firstOrNull()?.categoryName ?: "" }
+    val effectiveSubcategory = subcategory
     val specTemplate = remember(effectiveCategory) { getSpecTemplateForCategory(effectiveCategory) }
 
-    // Step 2 States (Dinamis mengikuti kategori)
+    // Step 2 States (Kosong pada Create Item, terisi pada Edit Item)
     var specType by remember(existingItem) {
-        mutableStateOf(existingItem?.specifications?.values?.elementAtOrNull(0) ?: "Mirrorless")
+        mutableStateOf(existingItem?.specifications?.values?.elementAtOrNull(0).orEmpty())
     }
     var specSensor by remember(existingItem) {
-        mutableStateOf(existingItem?.specifications?.values?.elementAtOrNull(1) ?: "APS-C 26.1 MP")
+        mutableStateOf(existingItem?.specifications?.values?.elementAtOrNull(1).orEmpty())
     }
     var specVideo by remember(existingItem) {
-        mutableStateOf(existingItem?.specifications?.values?.elementAtOrNull(2) ?: "4K 30 fps")
+        mutableStateOf(existingItem?.specifications?.values?.elementAtOrNull(2).orEmpty())
     }
     var specLens by remember(existingItem) {
-        mutableStateOf(existingItem?.specifications?.values?.elementAtOrNull(3) ?: "Kit 10-56mm")
+        mutableStateOf(existingItem?.specifications?.values?.elementAtOrNull(3).orEmpty())
     }
     var activeSpecDropdown by remember { mutableStateOf<String?>(null) }
 
@@ -262,8 +319,6 @@ fun PostItemScreen(
                 existingItem.includedItems.forEach { raw ->
                     add(PackageContentEntry(name = raw, qty = 1))
                 }
-            } else {
-                addAll(getSpecTemplateForCategory(existingItem?.category ?: "Camera").defaultPackages)
             }
         }
     }
@@ -291,7 +346,22 @@ fun PostItemScreen(
     }
     primaryRate.value = rateEntries.firstOrNull { it.isPrimary } ?: rateEntries.firstOrNull()
 
+    var selectedTransactionType by remember(existingItem) {
+        mutableStateOf(existingItem?.transactionType ?: "RENT")
+    }
+    var sellingPriceText by remember(existingItem) {
+        mutableStateOf(existingItem?.sellingPrice?.toString().orEmpty())
+    }
     var showAddRateSheet by remember { mutableStateOf(false) }
+    var originalPriceText by remember(existingItem) {
+        mutableStateOf(
+            if (existingItem != null && existingItem.pricePerDay > 0L) {
+                (existingItem.pricePerDay * 10L).toString()
+            } else {
+                ""
+            }
+        )
+    }
     var editingRateEntry by remember { mutableStateOf<RateTypeEntry?>(null) }
     var depositNominalText by remember { mutableStateOf("200000") }
     var availStartDay by remember { mutableStateOf<Int?>(4) }
@@ -315,16 +385,28 @@ fun PostItemScreen(
                 ?: "Jl. Raya Kb. Jeruk No. 27, Kemanggisan, Palmerah"
         )
     }
-    var deliveredByOwnerEnabled by remember { mutableStateOf(true) }
+    var deliveredByOwnerEnabled by remember { mutableStateOf(false) }
     var maxDistanceLabel by remember { mutableStateOf("7 km") }
-    var deliveryFeeText by remember { mutableStateOf("20000") }
+    var pickupLat by remember(existingItem) {
+        mutableStateOf(existingItem?.specifications?.get("Pickup Latitude")?.toDoubleOrNull() ?: -6.2088)
+    }
+    var pickupLon by remember(existingItem) {
+        mutableStateOf(existingItem?.specifications?.get("Pickup Longitude")?.toDoubleOrNull() ?: 106.8456)
+    }
+    var isPickupLocationConfirmed by remember(existingItem) {
+        mutableStateOf(
+            existingItem?.specifications?.containsKey("Pickup Latitude") == true &&
+                existingItem.specifications.containsKey("Pickup Longitude")
+        )
+    }
+    var showPickupMapDialog by remember { mutableStateOf(false) }
     var showDistanceDialog by remember { mutableStateOf(false) }
 
     // Step 6: Review & Post Dialog
     var showRulesSummaryDialog by remember { mutableStateOf(false) }
 
     val imagePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenMultipleDocuments()
+        contract = ActivityResultContracts.PickMultipleVisualMedia(10)
     ) { uris: List<Uri> ->
         uris.forEach { uri ->
             if (selectedImagePaths.size < 10) {
@@ -424,7 +506,7 @@ fun PostItemScreen(
                         Spacer(modifier = Modifier.width(14.dp))
                         Column {
                             Text(
-                                text = title.ifBlank { "Fujifilm X-T30 II" },
+                                text = title.ifBlank { "-" },
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = LoopyDarkTeal
@@ -524,6 +606,7 @@ fun PostItemScreen(
 
     Scaffold(
         containerColor = LoopyBgCream,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             Column(
                 modifier = Modifier
@@ -543,7 +626,9 @@ fun PostItemScreen(
                     ) {
                         IconButton(
                             onClick = {
-                                if (currentStep > 1) currentStep -= 1 else onBack()
+                                if (currentStep > 1) {
+                                currentStep = if (selectedTransactionType == "SALE" && currentStep == 5) 3 else currentStep - 1
+                            } else onBack()
                             }
                         ) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = LoopyDarkTeal)
@@ -557,11 +642,42 @@ fun PostItemScreen(
                         color = LoopyDarkTeal,
                         modifier = Modifier.align(Alignment.Center)
                     )
+
+                    if (existingItem != null) {
+                        Button(
+                            enabled = !isSubmitting,
+                            onClick = {
+                                if (title.trim().isEmpty()) {
+                                    validationError = "Nama barang wajib diisi (Step 1)."
+                                    currentStep = 1
+                                } else if (selectedImagePaths.isEmpty()) {
+                                    validationError = "Minimal 1 foto barang wajib diunggah (Step 1)."
+                                    currentStep = 1
+                                } else {
+                                    currentStep = 6
+                                }
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = LoopyDarkTeal),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .height(34.dp)
+                        ) {
+                            Text(
+                                text = "Update",
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                // 6-Node Stepper Bar
+                // 6-Node Stepper Bar + Label Tahap
+                val stepLabels = listOf("Info", "Specs", "Price", "Terms", "Pickup", "Review")
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
@@ -585,6 +701,13 @@ fun PostItemScreen(
                         }
                     }
                 }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Step $currentStep/6: ${stepLabels[currentStep - 1]}",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = LoopyDarkTeal
+                )
             }
         },
         bottomBar = {
@@ -592,14 +715,61 @@ fun PostItemScreen(
                 color = LoopyBgCream,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                val handleContinue: () -> Unit = {
-                    if (currentStep == 1 && title.trim().isEmpty()) {
-                        title = "Fujifilm X-T30 II"
-                    }
+                val handleContinue: () -> Unit = handleContinue@{
                     if (currentStep < 6) {
-                        currentStep += 1
+                        val issues = mutableListOf<ValidationIssue>()
+                        when (currentStep) {
+                            1 -> {
+                                if (title.trim().length < 2) {
+                                    issues.add(ValidationIssue("title", "Item Name", "This field is required (min. 2 characters)."))
+                                }
+                                if (effectiveCategory.isBlank()) {
+                                    issues.add(ValidationIssue("category", "Category", "Please select a category."))
+                                }
+                                if (condition.isBlank()) {
+                                    issues.add(ValidationIssue("condition", "Item Condition", "Please select item condition."))
+                                }
+                            }
+                            3 -> {
+                                val cleanOrig = originalPriceText.trim().replace(",", ".")
+                                val parsedOrig = cleanOrig.toDoubleOrNull()
+                                val validFormat = Regex("^\\d+(\\.\\d{1,2})?$").matches(cleanOrig)
+                                if (cleanOrig.isEmpty()) {
+                                    issues.add(ValidationIssue("originalPrice", "Original Item Price", "This field is required."))
+                                } else if (!validFormat) {
+                                    issues.add(ValidationIssue("originalPrice", "Original Item Price", "Invalid number format (max 2 decimals)."))
+                                } else if (parsedOrig == null || parsedOrig <= 0.0) {
+                                    issues.add(ValidationIssue("originalPrice", "Original Item Price", "Price must be greater than Rp0."))
+                                }
+                                if (selectedTransactionType == "SALE" || selectedTransactionType == "BOTH") {
+                                    val cleanSale = sellingPriceText.trim().replace(",", ".")
+                                    val parsedSale = cleanSale.toDoubleOrNull()
+                                    if (cleanSale.isEmpty() || parsedSale == null || parsedSale <= 0.0) {
+                                        issues.add(ValidationIssue("sellingPrice", "Selling Price", "Selling price must be greater than Rp0."))
+                                    }
+                                }
+                            }
+                            5 -> {
+                                if (pickupAddress.trim().isEmpty()) {
+                                    issues.add(ValidationIssue("pickupAddress", "Pickup Address", "Please enter your pickup address."))
+                                }
+                                if (!isPickupLocationConfirmed) {
+                                    issues.add(ValidationIssue("pickupMap", "Pickup Location", "Please confirm your pickup location on the map."))
+                                }
+                            }
+                        }
+                        if (issues.isNotEmpty()) {
+                            validationIssues = issues
+                            showValidationDialog = true
+                            return@handleContinue
+                        }
+                        currentStep = if (selectedTransactionType == "SALE" && currentStep == 3) 5 else currentStep + 1
                     } else {
-                        val finalTitle = title.trim().ifEmpty { "Fujifilm X-T30 II" }
+                        val finalTitle = title.trim()
+                        if (finalTitle.length < 2) {
+                            validationError = "Nama barang wajib diisi (minimal 2 karakter)."
+                            return@handleContinue
+                        }
                         val dayPrice = rateEntries.find { it.unit == RentUnit.DAY }?.price ?: currentPrimaryRate?.price ?: 120000L
                         val weekPrice = rateEntries.find { it.unit == RentUnit.WEEK }?.price
                         val hourPrice = rateEntries.find { it.unit == RentUnit.HOUR }?.price ?: 0L
@@ -613,34 +783,125 @@ fun PostItemScreen(
                             "Liability: $damageLiability"
                         ) + listOfNotNull(specialTerms.trim().takeIf { it.isNotEmpty() })
 
-                        viewModel.publishOrUpdateItem(
-                            existingItemId = existingItem?.id,
-                            title = finalTitle,
-                            category = effectiveCategory,
-                            condition = condition.ifBlank { "Like New" },
-                            description = description.ifBlank {
-                                "Kondisi terawat dan siap pakai untuk kebutuhan harian maupun proyek."
-                            },
-                            pricePerHour = hourPrice,
-                            pricePerDay = dayPrice,
-                            pricePerWeek = weekPrice,
-                            defaultRentUnit = currentPrimaryRate?.unit ?: RentUnit.DAY,
-                            stock = stockText.toIntOrNull()?.coerceAtLeast(1) ?: 1,
-                            location = pickupAddress.substringAfterLast(",").trim().ifEmpty { "Palmerah" },
-                            imageResName = existingItem?.imageResName ?: AppRepository.defaultImageResForCategory(effectiveCategory),
-                            imagePaths = selectedImagePaths.toList(),
-                            specifications = mapOf(
-                                specTemplate.labels[0] to specType,
-                                specTemplate.labels[1] to specSensor,
-                                specTemplate.labels[2] to specVideo,
-                                specTemplate.labels[3] to specLens
-                            ) + if (brandModel.isNotBlank()) mapOf("Brand & model" to brandModel) else emptyMap(),
-                            includedItems = parsedContents,
-                            rentalRules = rulesList
-                        )
-                        val savedItem = viewModel.items.value.firstOrNull { it.title == finalTitle }
-                        publishedItemId = savedItem?.id ?: existingItem?.id ?: publishedItemId
-                        currentStep = 7
+                        if (isSubmitting) return@handleContinue
+                        val matchedCategory = backendCategories.find {
+                            it.categoryName.equals(effectiveCategory, ignoreCase = true)
+                        }
+
+                        if (matchedCategory == null) {
+                            validationError = "Kategori \"$effectiveCategory\" belum tersedia di server. Pilih kategori yang valid."
+                            return@handleContinue
+                        }
+
+                        val cleanOriginalPrice = originalPriceText.trim().replace(",", ".")
+                        val isDecimalValid = Regex("^\\d+(\\.\\d{1,2})?$").matches(cleanOriginalPrice)
+                        val parsedOriginalPrice = cleanOriginalPrice.toDoubleOrNull()
+                        if (!isDecimalValid || parsedOriginalPrice == null || parsedOriginalPrice <= 0.0) {
+                            validationError = "Harga asli barang wajib diisi (> 0, maksimal 2 angka desimal)."
+                            return@handleContinue
+                        }
+
+                        val specsList = listOf(
+                            ItemSpecDto(specName = specTemplate.labels[0], specValue = specType),
+                            ItemSpecDto(specName = specTemplate.labels[1], specValue = specSensor),
+                            ItemSpecDto(specName = specTemplate.labels[2], specValue = specVideo),
+                            ItemSpecDto(specName = specTemplate.labels[3], specValue = specLens)
+                        ).filter { it.specValue.isNotBlank() } + if (brandModel.isNotBlank()) {
+                            listOf(ItemSpecDto(specName = "Brand & model", specValue = brandModel))
+                        } else {
+                            emptyList()
+                        } + if (selfPickupEnabled) {
+                            listOf(
+                                ItemSpecDto(specName = "Pickup Address", specValue = pickupAddress.trim()),
+                                ItemSpecDto(specName = "Pickup Latitude", specValue = pickupLat.toString()),
+                                ItemSpecDto(specName = "Pickup Longitude", specValue = pickupLon.toString())
+                            )
+                        } else {
+                            emptyList()
+                        }
+
+                        val newLocalImages = selectedImagePaths.filter { path ->
+                            !path.startsWith("http://", ignoreCase = true) &&
+                                !path.startsWith("https://", ignoreCase = true)
+                        }
+
+                        isSubmitting = true
+                        validationError = null
+
+                        val parsedSellingPrice = if (selectedTransactionType == "SALE" || selectedTransactionType == "BOTH") {
+                            sellingPriceText.trim().replace(",", ".").toDoubleOrNull()
+                        } else {
+                            null
+                        }
+
+                        if (existingItem != null) {
+                            val updateReq = UpdateItemRequest(
+                                categoryId = matchedCategory.categoryId,
+                                itemName = finalTitle,
+                                description = description.ifBlank {
+                                    "Kondisi terawat dan siap pakai untuk kebutuhan harian maupun proyek."
+                                },
+                                condition = condition.ifBlank { "Like New" },
+                                originalPrice = parsedOriginalPrice,
+                                sellingPrice = parsedSellingPrice,
+                                transactionType = selectedTransactionType,
+                                specifications = specsList
+                            )
+                            viewModel.updateItemWithImages(
+                                itemId = existingItem.id,
+                                request = updateReq,
+                                newLocalFilePaths = newLocalImages
+                            ) { res ->
+                                isSubmitting = false
+                                when (res) {
+                                    is ItemSubmitResult.Success -> {
+                                        publishedItemId = res.item.id
+                                        currentStep = 7
+                                    }
+                                    is ItemSubmitResult.PartialSuccess -> {
+                                        publishedItemId = res.item.id
+                                        validationError = "Item diperbarui, namun sebagian gambar gagal diunggah: ${res.imageErrors.firstOrNull().orEmpty()}"
+                                        currentStep = 7
+                                    }
+                                    is ItemSubmitResult.Failure -> {
+                                        validationError = res.message
+                                    }
+                                }
+                            }
+                        } else {
+                            val createReq = CreateItemRequest(
+                                categoryId = matchedCategory.categoryId,
+                                itemName = finalTitle,
+                                description = description.ifBlank {
+                                    "Kondisi terawat dan siap pakai untuk kebutuhan harian maupun proyek."
+                                },
+                                condition = condition.ifBlank { "Like New" },
+                                originalPrice = parsedOriginalPrice,
+                                sellingPrice = parsedSellingPrice,
+                                transactionType = selectedTransactionType,
+                                specifications = specsList
+                            )
+                            viewModel.createItemWithImages(
+                                request = createReq,
+                                localFilePaths = newLocalImages
+                            ) { res ->
+                                isSubmitting = false
+                                when (res) {
+                                    is ItemSubmitResult.Success -> {
+                                        publishedItemId = res.item.id
+                                        currentStep = 7
+                                    }
+                                    is ItemSubmitResult.PartialSuccess -> {
+                                        publishedItemId = res.item.id
+                                        validationError = "Item berhasil dibuat, namun sebagian gambar gagal diunggah: ${res.imageErrors.firstOrNull().orEmpty()}"
+                                        currentStep = 7
+                                    }
+                                    is ItemSubmitResult.Failure -> {
+                                        validationError = res.message
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -693,6 +954,7 @@ fun PostItemScreen(
 
                         Button(
                             onClick = handleContinue,
+                            enabled = !isSubmitting,
                             shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = LoopyDarkTeal),
                             modifier = Modifier
@@ -700,7 +962,11 @@ fun PostItemScreen(
                                 .height(50.dp)
                         ) {
                             Text(
-                                text = if (currentStep == 6) "Post item" else "Continue",
+                                text = when {
+                                    isSubmitting && currentStep == 6 -> "Posting..."
+                                    currentStep == 6 -> "Post item"
+                                    else -> "Continue"
+                                },
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White,
                                 fontSize = 15.sp
@@ -730,6 +996,31 @@ fun PostItemScreen(
                             title = "Item Details",
                             subtitle = "Complete the main information about the item."
                         )
+
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text("Listing Type", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = LoopyDarkTeal)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf("RENT" to "RENT", "SALE" to "SALE", "BOTH" to "BOTH").forEach { (type, label) ->
+                                OutlinedButton(
+                                    onClick = { selectedTransactionType = type },
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = if (selectedTransactionType == type) LoopyDarkTeal else Color.White
+                                    ),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(
+                                        text = label,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (selectedTransactionType == type) Color.White else LoopyDarkTeal
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     // Photo Upload Grid: 1 Besar + 4 Kecil (2x2) + Kotak Tombol "+"
@@ -741,7 +1032,7 @@ fun PostItemScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "Item photos (min. 3 photos)",
+                                    text = "Item photos (min. 1 photo)",
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = LoopyDarkTeal
@@ -762,7 +1053,7 @@ fun PostItemScreen(
                                 // Slot 0: Foto Utama Besar di Kiri
                                 PhotoThumbnailSlot(
                                     imagePath = selectedImagePaths.getOrNull(0),
-                                    onAddClick = { imagePickerLauncher.launch(arrayOf("image/*")) },
+                                    onAddClick = { imagePickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                                     onRemoveClick = {
                                         if (selectedImagePaths.isNotEmpty()) selectedImagePaths.removeAt(0)
                                     },
@@ -780,7 +1071,7 @@ fun PostItemScreen(
                                 ) {
                                     PhotoThumbnailSlot(
                                         imagePath = selectedImagePaths.getOrNull(1),
-                                        onAddClick = { imagePickerLauncher.launch(arrayOf("image/*")) },
+                                        onAddClick = { imagePickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                                         onRemoveClick = {
                                             if (selectedImagePaths.size > 1) selectedImagePaths.removeAt(1)
                                         },
@@ -791,7 +1082,7 @@ fun PostItemScreen(
                                     )
                                     PhotoThumbnailSlot(
                                         imagePath = selectedImagePaths.getOrNull(2),
-                                        onAddClick = { imagePickerLauncher.launch(arrayOf("image/*")) },
+                                        onAddClick = { imagePickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                                         onRemoveClick = {
                                             if (selectedImagePaths.size > 2) selectedImagePaths.removeAt(2)
                                         },
@@ -811,7 +1102,7 @@ fun PostItemScreen(
                                 ) {
                                     PhotoThumbnailSlot(
                                         imagePath = selectedImagePaths.getOrNull(3),
-                                        onAddClick = { imagePickerLauncher.launch(arrayOf("image/*")) },
+                                        onAddClick = { imagePickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                                         onRemoveClick = {
                                             if (selectedImagePaths.size > 3) selectedImagePaths.removeAt(3)
                                         },
@@ -822,7 +1113,7 @@ fun PostItemScreen(
                                     )
                                     PhotoThumbnailSlot(
                                         imagePath = selectedImagePaths.getOrNull(4),
-                                        onAddClick = { imagePickerLauncher.launch(arrayOf("image/*")) },
+                                        onAddClick = { imagePickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                                         onRemoveClick = {
                                             if (selectedImagePaths.size > 4) selectedImagePaths.removeAt(4)
                                         },
@@ -835,7 +1126,7 @@ fun PostItemScreen(
 
                                 // Kotak Tombol "+" di Kanan
                                 Surface(
-                                    onClick = { imagePickerLauncher.launch(arrayOf("image/*")) },
+                                    onClick = { imagePickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                                     shape = RoundedCornerShape(14.dp),
                                     color = Color(0xFFF2EFE7),
                                     border = BorderStroke(1.dp, LoopyInputBorder),
@@ -1155,10 +1446,73 @@ fun PostItemScreen(
 
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("Rate Types", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = LoopyDarkTeal)
-                            Text("Add one or more rental rate types.", fontSize = 11.sp, color = LoopyTextMuted)
+                            if (selectedTransactionType != "SALE") {
+                                Text("Rate Types", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = LoopyDarkTeal)
+                                Text("Add one or more rental rate types.", fontSize = 11.sp, color = LoopyTextMuted)
+                            }
 
-                            rateEntries.forEach { entry ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf("RENT", "SALE", "BOTH").forEach { type ->
+                                    OutlinedButton(
+                                        onClick = { selectedTransactionType = type },
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            containerColor = if (selectedTransactionType == type) LoopyDarkTeal else Color.White
+                                        ),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(
+                                            text = type,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (selectedTransactionType == type) Color.White else LoopyDarkTeal
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (selectedTransactionType == "SALE" || selectedTransactionType == "BOTH") {
+                                OutlinedTextField(
+                                    value = sellingPriceText,
+                                    onValueChange = { sellingPriceText = it },
+                                    label = { Text("Selling Price (Rp)") },
+                                    placeholder = { Text("Contoh: 1500000") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 12.dp),
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = LoopyDarkTeal,
+                                        unfocusedBorderColor = LoopyInputBorder
+                                    )
+                                )
+                            }
+
+                            OutlinedTextField(
+                                value = originalPriceText,
+                                onValueChange = { originalPriceText = it },
+                                label = { Text("Original Item Price (Rp)") },
+                                placeholder = { Text("Contoh: 5000000") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 12.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = LoopyDarkTeal,
+                                    unfocusedBorderColor = LoopyInputBorder
+                                )
+                            )
+
+                            if (selectedTransactionType != "SALE") {
+                                rateEntries.forEach { entry ->
                                 Box(modifier = Modifier.fillMaxWidth()) {
                                     Surface(
                                         shape = RoundedCornerShape(16.dp),
@@ -1265,8 +1619,9 @@ fun PostItemScreen(
                                 }
                             }
                         }
+                        }
                     }
-
+                    if (selectedTransactionType != "SALE") {
                     item {
                         Surface(
                             shape = RoundedCornerShape(16.dp),
@@ -1303,7 +1658,9 @@ fun PostItemScreen(
                             }
                         }
                     }
+                    }
 
+                    if (selectedTransactionType != "SALE") {
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Availability", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = LoopyDarkTeal)
@@ -1316,12 +1673,91 @@ fun PostItemScreen(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(modifier = Modifier.padding(16.dp)) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                                        Text("October ⌄", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = LoopyDarkTeal)
-                                        Text("2026 ⌄", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = LoopyDarkTeal)
+                                    val today = remember { java.time.LocalDate.now() }
+                                    val minMonth = remember { java.time.YearMonth.from(today) }
+                                    var displayedMonth by remember { mutableStateOf(minMonth) }
+                                    var showMonthMenu by remember { mutableStateOf(false) }
+                                    var showYearMenu by remember { mutableStateOf(false) }
+                                    val monthNameFormatter = remember { java.time.format.DateTimeFormatter.ofPattern("MMMM", java.util.Locale.ENGLISH) }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                            Box {
+                                                Text(
+                                                    text = "${displayedMonth.format(monthNameFormatter)} ⌄",
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = LoopyDarkTeal,
+                                                    modifier = Modifier.clickable { showMonthMenu = true }
+                                                )
+                                                androidx.compose.material3.DropdownMenu(
+                                                    expanded = showMonthMenu,
+                                                    onDismissRequest = { showMonthMenu = false }
+                                                ) {
+                                                    (1..12).forEach { m ->
+                                                        val candidate = java.time.YearMonth.of(displayedMonth.year, m)
+                                                        val isAllowed = !candidate.isBefore(minMonth)
+                                                        androidx.compose.material3.DropdownMenuItem(
+                                                            text = {
+                                                                Text(
+                                                                    text = candidate.format(monthNameFormatter),
+                                                                    color = if (isAllowed) LoopyTextDark else LoopyTextMuted
+                                                                )
+                                                            },
+                                                            enabled = isAllowed,
+                                                            onClick = {
+                                                                displayedMonth = candidate
+                                                                showMonthMenu = false
+                                                            }
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            Box {
+                                                Text(
+                                                    text = "${displayedMonth.year} ⌄",
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = LoopyDarkTeal,
+                                                    modifier = Modifier.clickable { showYearMenu = true }
+                                                )
+                                                androidx.compose.material3.DropdownMenu(
+                                                    expanded = showYearMenu,
+                                                    onDismissRequest = { showYearMenu = false }
+                                                ) {
+                                                    (2026..2036).forEach { y ->
+                                                        androidx.compose.material3.DropdownMenuItem(
+                                                            text = { Text(y.toString()) },
+                                                            onClick = {
+                                                                val candidate = java.time.YearMonth.of(y, displayedMonth.monthValue)
+                                                                displayedMonth = if (candidate.isBefore(minMonth)) minMonth else candidate
+                                                                showYearMenu = false
+                                                            }
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        Row {
+                                            TextButton(
+                                                enabled = displayedMonth.isAfter(minMonth),
+                                                onClick = { displayedMonth = displayedMonth.minusMonths(1) }
+                                            ) {
+                                                Text("<", fontWeight = FontWeight.Bold, color = if (displayedMonth.isAfter(minMonth)) LoopyDarkTeal else LoopyTextMuted)
+                                            }
+                                            TextButton(
+                                                onClick = { displayedMonth = displayedMonth.plusMonths(1) }
+                                            ) {
+                                                Text(">", fontWeight = FontWeight.Bold, color = LoopyDarkTeal)
+                                            }
+                                        }
                                     }
 
-                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Spacer(modifier = Modifier.height(8.dp))
 
                                     val daysOfWeek = listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -1332,13 +1768,12 @@ fun PostItemScreen(
 
                                     Spacer(modifier = Modifier.height(8.dp))
 
-                                    val calendarCells = listOf(
-                                        listOf(0, 0, 0, 0, 1, 2, 3),
-                                        listOf(4, 5, 6, 7, 8, 9, 10),
-                                        listOf(11, 12, 13, 14, 15, 16, 17),
-                                        listOf(18, 19, 20, 21, 22, 23, 24),
-                                        listOf(25, 26, 27, 28, 29, 30, 31)
-                                    )
+                                    val firstDayOffset = displayedMonth.atDay(1).dayOfWeek.value % 7
+                                    val totalDays = displayedMonth.lengthOfMonth()
+                                    val rawCells = List(firstDayOffset) { 0 } + (1..totalDays).toList()
+                                    val calendarCells = rawCells.chunked(7).map { row ->
+                                        if (row.size < 7) row + List(7 - row.size) { 0 } else row
+                                    }
 
                                     calendarCells.forEach { week ->
                                         Row(
@@ -1351,10 +1786,12 @@ fun PostItemScreen(
                                                 if (day == 0) {
                                                     Box(modifier = Modifier.weight(1f).height(30.dp))
                                                 } else {
+                                                    val cellDate = displayedMonth.atDay(day)
+                                                    val isPast = cellDate.isBefore(today)
                                                     val start = availStartDay
                                                     val end = availEndDay
-                                                    val isStartOrEnd = day == start || day == end
-                                                    val isInRange = start != null && end != null && day in start..end
+                                                    val isStartOrEnd = !isPast && (day == start || day == end)
+                                                    val isInRange = !isPast && start != null && end != null && day in start..end
 
                                                     val cellBg = when {
                                                         isStartOrEnd -> Color(0xFF2D6E5E)
@@ -1370,7 +1807,7 @@ fun PostItemScreen(
                                                             .padding(horizontal = 1.dp)
                                                             .clip(RoundedCornerShape(8.dp))
                                                             .background(cellBg)
-                                                            .clickable {
+                                                            .clickable(enabled = !isPast) {
                                                                 when {
                                                                     start == null || end != null -> {
                                                                         availStartDay = day
@@ -1404,6 +1841,7 @@ fun PostItemScreen(
                             }
                         }
                     }
+                }
                 }
 
                 // =================================================================
@@ -1477,14 +1915,36 @@ fun PostItemScreen(
                 5 -> {
                     item {
                         StepSectionHeader(
-                            title = "Delivery Method",
-                            subtitle = "Choose how the item will be rented out."
+                            title = "Metode Pengambilan",
+                            subtitle = "Barang akan diambil langsung oleh Buyer di lokasi pickup yang ditentukan Owner (Self Pickup)."
                         )
+                    }
+
+                    if (selectedTransactionType == "SALE") {
+                        item {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = LoopyMintSoft,
+                                border = BorderStroke(1.dp, LoopyMintBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Untuk listing tipe SALE, bagian Rental Rules dilewati karena tidak diperlukan.",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = LoopyDarkTeal,
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
+                        }
                     }
 
                     item {
                         Surface(
-                            onClick = { selfPickupEnabled = !selfPickupEnabled },
+                            onClick = {
+                                selfPickupEnabled = true
+                                deliveredByOwnerEnabled = false
+                            },
                             shape = RoundedCornerShape(16.dp),
                             color = if (selfPickupEnabled) LoopyMintSoft else Color.White,
                             border = BorderStroke(1.2.dp, if (selfPickupEnabled) LoopyDarkTeal else LoopyInputBorder),
@@ -1517,7 +1977,11 @@ fun PostItemScreen(
                                         value = pickupAddress,
                                         onValueChange = { pickupAddress = it },
                                         leadingIcon = { Icon(Icons.Filled.LocationOn, contentDescription = null, tint = LoopyRedText, modifier = Modifier.size(18.dp)) },
-                                        trailingIcon = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = LoopyDarkTeal) },
+                                        trailingIcon = {
+                                            IconButton(onClick = { showPickupMapDialog = true }) {
+                                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Pilih di Peta", tint = LoopyDarkTeal)
+                                            }
+                                        },
                                         singleLine = true,
                                         shape = RoundedCornerShape(12.dp),
                                         colors = OutlinedTextFieldDefaults.colors(
@@ -1528,14 +1992,26 @@ fun PostItemScreen(
                                         ),
                                         modifier = Modifier.fillMaxWidth()
                                     )
+                                    if (isPickupLocationConfirmed) {
+                                        Text(
+                                            text = pickupAddress.ifBlank { "Alamat lokasi belum tersedia" },
+                                            fontSize = 11.sp,
+                                            color = LoopyTextMuted,
+                                            modifier = Modifier.padding(top = 4.dp, start = 4.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
 
-                    item {
-                        Surface(
-                            onClick = { deliveredByOwnerEnabled = !deliveredByOwnerEnabled },
+                    if (false) {
+                        item {
+                            Surface(
+                                onClick = {
+                                    deliveredByOwnerEnabled = true
+                                    selfPickupEnabled = false
+                                },
                             shape = RoundedCornerShape(16.dp),
                             color = if (deliveredByOwnerEnabled) LoopyMintSoft else Color.White,
                             border = BorderStroke(1.2.dp, if (deliveredByOwnerEnabled) LoopyDarkTeal else LoopyInputBorder),
@@ -1551,7 +2027,7 @@ fun PostItemScreen(
                                         Icon(Icons.Outlined.Settings, contentDescription = null, tint = LoopyDarkTeal, modifier = Modifier.size(22.dp))
                                         Spacer(modifier = Modifier.width(10.dp))
                                         Column {
-                                            Text("Delivered by owner", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = LoopyDarkTeal)
+                                            Text("Meetup", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = LoopyDarkTeal)
                                             Text("You deliver the item to the renter's address.", fontSize = 11.sp, color = LoopyTextBody)
                                         }
                                     }
@@ -1588,23 +2064,12 @@ fun PostItemScreen(
                                                 }
                                             }
 
-                                            HorizontalDivider(color = LoopyInputBorder)
-
-                                            Text("Delivery fee", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = LoopyDarkTeal)
-                                            OutlinedTextField(
-                                                value = deliveryFeeText,
-                                                onValueChange = { deliveryFeeText = it },
-                                                leadingIcon = { Text("Rp", fontWeight = FontWeight.Bold, color = LoopyDarkTeal) },
-                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                                singleLine = true,
-                                                shape = RoundedCornerShape(10.dp),
-                                                modifier = Modifier.fillMaxWidth()
-                                            )
                                         }
                                     }
                                 }
                             }
                         }
+                    }
                     }
                 }
 
@@ -1641,7 +2106,7 @@ fun PostItemScreen(
                                 Spacer(modifier = Modifier.width(14.dp))
                                 Column {
                                     Text(
-                                        text = title.ifBlank { "Fujifilm X-T30 II" },
+                                        text = title.ifBlank { "-" },
                                         fontSize = 16.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = LoopyDarkTeal
@@ -1774,8 +2239,7 @@ fun PostItemScreen(
                                     ReviewColonRow("Self-pickup", pickupAddress)
                                 }
                                 if (deliveredByOwnerEnabled) {
-                                    val feeVal = deliveryFeeText.toLongOrNull() ?: 20000L
-                                    ReviewColonRow("Delivered", "${AppRepository.formatRupiah(feeVal)} (radius $maxDistanceLabel)")
+                                    ReviewColonRow("Meetup", "Radius $maxDistanceLabel")
                                 }
                             }
                         }
@@ -1831,16 +2295,84 @@ fun PostItemScreen(
         }
     }
 
+    if (showValidationDialog && validationIssues.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { showValidationDialog = false },
+            title = {
+                Text(
+                    text = "Please complete this section",
+                    fontWeight = FontWeight.Bold,
+                    color = LoopyDarkTeal
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "You cannot continue yet. Please fix the following ${validationIssues.size} issue(s):",
+                        fontSize = 13.sp,
+                        color = LoopyTextBody
+                    )
+                    validationIssues.forEach { issue ->
+                        Text(
+                            text = "• ${issue.fieldLabel}: ${issue.reason}",
+                            fontSize = 12.sp,
+                            color = LoopyRedText,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showValidationDialog = false
+                        coroutineScope.launch {
+                            listState.animateScrollToItem(0)
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = LoopyDarkTeal)
+                ) {
+                    Text("Go to first issue", color = Color.White)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showValidationDialog = false }) {
+                    Text("Close", color = LoopyTextMuted)
+                }
+            }
+        )
+    }
+
+    if (showPickupMapDialog) {
+        OsmLocationPickerDialog(
+            title = "Pilih Lokasi Self Pickup",
+            initialLatitude = pickupLat,
+            initialLongitude = pickupLon,
+            initialAddress = pickupAddress,
+            onDismiss = { showPickupMapDialog = false },
+            onConfirm = { addr, lat, lon ->
+                pickupAddress = addr
+                pickupLat = lat
+                pickupLon = lon
+                isPickupLocationConfirmed = true
+                showPickupMapDialog = false
+            }
+        )
+    }
+
     // Dialog Dropdown Step 1 (Category, Subcategory, Item Condition)
     if (activeStep1Dropdown != null) {
         val (dialogTitle, options) = when (activeStep1Dropdown) {
-            "category" -> "Choose Category" to listOf("Camera", "Electronics", "Outdoor", "Audio & Visual", "Home & Living")
-            "subcategory" -> "Choose Subcategory" to when (category) {
-                "Electronics" -> listOf("Handphone", "Laptop", "Tablet", "Gaming Console", "Monitor")
-                "Outdoor" -> listOf("Camping Tent", "Hiking Gear", "Bicycle", "Action Camera")
-                "Audio & Visual" -> listOf("Speaker", "Microphone", "Projector", "Lighting")
-                "Home & Living" -> listOf("Projector Home", "Vacuum Cleaner", "Coffee Maker", "Air Purifier")
-                else -> listOf("Mirrorless", "DSLR", "Lens", "Tripod & Gimbal")
+            "category" -> "Choose Category" to backendCategories.map { it.categoryName }
+            "subcategory" -> "Choose Subcategory" to when (effectiveCategory) {
+                "Electronics" -> listOf("Smartphone", "Laptop", "Tablet", "Accessories")
+                "Camera" -> listOf("Mirrorless", "DSLR", "Digital Camera", "Camera Lens", "Accessories")
+                "Fashion" -> listOf("Clothing", "Shoes", "Bags", "Accessories")
+                "Outdoor" -> listOf("Camping Equipment", "Hiking Equipment", "Sports Equipment")
+                "Audio & Visual" -> listOf("Speakers", "Headphones", "Microphones", "Projectors")
+                "Home & Living" -> listOf("Furniture", "Kitchen Appliances", "Home Appliances", "Decorations")
+                "Others" -> listOf("Custom Item Type")
+                else -> emptyList()
             }
             else -> "Choose Item Condition" to listOf("Like New", "Good", "Well-Used")
         }
@@ -1856,17 +2388,16 @@ fun PostItemScreen(
                                     "category" -> {
                                         category = opt
                                         subcategory = ""
-                                        val tpl = getSpecTemplateForCategory(opt)
-                                        specType = tpl.defaults[0]
-                                        specSensor = tpl.defaults[1]
-                                        specVideo = tpl.defaults[2]
-                                        specLens = tpl.defaults[3]
-                                        if (existingItem == null) {
-                                            packageContents.clear()
-                                            packageContents.addAll(tpl.defaultPackages)
-                                        }
+                                        specType = ""
+                                        specSensor = ""
+                                        specVideo = ""
+                                        specLens = ""
+                                        validationError = null
                                     }
-                                    "subcategory" -> subcategory = opt
+                                    "subcategory" -> {
+                                        subcategory = opt
+                                        validationError = null
+                                    }
                                     "condition" -> condition = opt
                                 }
                                 activeStep1Dropdown = null

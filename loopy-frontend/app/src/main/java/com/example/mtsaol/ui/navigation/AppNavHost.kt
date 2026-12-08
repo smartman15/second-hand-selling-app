@@ -1,9 +1,15 @@
 package com.example.mtsaol.ui.navigation
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -13,18 +19,25 @@ import androidx.navigation.navArgument
 import com.example.mtsaol.ui.screens.MainScreen
 import com.example.mtsaol.ui.screens.WelcomeScreen
 import com.example.mtsaol.ui.screens.activity.OrderDetailScreen
+import com.example.mtsaol.ui.screens.activity.TransactionDetailScreen
 import com.example.mtsaol.ui.screens.auth.LoginScreen
 import com.example.mtsaol.ui.screens.auth.RegisterScreen
 import com.example.mtsaol.ui.screens.checkout.CheckoutReviewScreen
 import com.example.mtsaol.ui.screens.checkout.CheckoutScreen
+import com.example.mtsaol.ui.screens.checkout.PurchaseCheckoutScreen
 import com.example.mtsaol.ui.screens.detail.ItemDetailScreen
+import com.example.mtsaol.ui.screens.explore.ExploreScreen
+import com.example.mtsaol.ui.screens.payment.PaymentProofScreen
 import com.example.mtsaol.ui.screens.payment.PaymentScreen
 import com.example.mtsaol.ui.screens.payment.PaymentSuccessScreen
 import com.example.mtsaol.ui.screens.payment.PaymentVAScreen
 import com.example.mtsaol.ui.screens.post.PostItemScreen
 import com.example.mtsaol.ui.screens.profile.RatingReviewScreen
 import com.example.mtsaol.ui.screens.search.SearchScreen
+import com.example.mtsaol.ui.theme.LoopyBgCream
+import com.example.mtsaol.ui.theme.LoopyDarkTeal
 import com.example.mtsaol.ui.viewmodel.MainViewModel
+import com.example.mtsaol.ui.viewmodel.StartupAuthState
 
 @Composable
 fun AppNavHost(
@@ -32,10 +45,29 @@ fun AppNavHost(
 ) {
     val navController = rememberNavController()
     val currentUser by viewModel.currentUser.collectAsState()
+    val startupAuthState by viewModel.startupAuthState.collectAsState()
+
+    if (startupAuthState is StartupAuthState.Loading) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(LoopyBgCream),
+            contentAlignment = Alignment.Center
+        ) {
+            CircularProgressIndicator(color = LoopyDarkTeal)
+        }
+        return
+    }
+
+    val startDestination = if (startupAuthState is StartupAuthState.Authenticated) {
+        Screen.Main.route
+    } else {
+        Screen.Welcome.route
+    }
 
     NavHost(
         navController = navController,
-        startDestination = Screen.Welcome.route
+        startDestination = startDestination
     ) {
         composable(Screen.Welcome.route) {
             WelcomeScreen(
@@ -95,6 +127,9 @@ fun AppNavHost(
                 },
                 onOpenPayment = { orderId ->
                     navController.navigate(Screen.Payment.createRoute(orderId))
+                },
+                onOpenTransactionDetail = { type, id ->
+                    navController.navigate(Screen.TransactionDetail.createRoute(type, id))
                 },
                 onOpenReviews = { itemId ->
                     navController.navigate(Screen.RatingReview.createRoute(itemId))
@@ -157,11 +192,80 @@ fun AppNavHost(
                 onRentNow = { id ->
                     navController.navigate(Screen.Checkout.createRoute(id))
                 },
+                onBuyNow = { id ->
+                    navController.navigate(Screen.PurchaseCheckout.createRoute(id))
+                },
                 onEditItem = { id ->
                     navController.navigate(Screen.PostItem.createRoute(id))
                 },
                 onOpenReviews = { id ->
                     navController.navigate(Screen.RatingReview.createRoute(id))
+                }
+            )
+        }
+
+        composable(
+            route = Screen.TransactionDetail.route,
+            arguments = listOf(
+                navArgument("txType") { type = NavType.StringType },
+                navArgument("txId") { type = NavType.StringType }
+            )
+        ) { backStackEntry ->
+            val txType = backStackEntry.arguments?.getString("txType").orEmpty()
+            val txId = backStackEntry.arguments?.getString("txId").orEmpty()
+            TransactionDetailScreen(
+                txType = txType,
+                txId = txId,
+                viewModel = viewModel,
+                onBack = { navController.popBackStack() },
+                onPayNow = { orderId, rentalId, amount ->
+                    navController.navigate(
+                        Screen.PaymentProof.createRoute(
+                            orderId = orderId,
+                            rentalId = rentalId,
+                            amount = amount
+                        )
+                    )
+                }
+            )
+        }
+
+        composable(
+            route = Screen.PurchaseCheckout.route,
+            arguments = listOf(navArgument("itemId") { type = NavType.StringType })
+        ) { backStackEntry ->
+            val itemId = backStackEntry.arguments?.getString("itemId").orEmpty()
+            PurchaseCheckoutScreen(
+                itemId = itemId,
+                viewModel = viewModel,
+                onBack = { navController.popBackStack() },
+                onOrderCreated = { orderId, amount ->
+                    navController.navigate(Screen.PaymentProof.createRoute(orderId = orderId, amount = amount))
+                }
+            )
+        }
+
+        composable(
+            route = Screen.PaymentProof.route,
+            arguments = listOf(
+                navArgument("orderId") { type = NavType.StringType; defaultValue = "" },
+                navArgument("rentalId") { type = NavType.StringType; defaultValue = "" },
+                navArgument("amount") { type = NavType.StringType; defaultValue = "0.0" }
+            )
+        ) { backStackEntry ->
+            val orderId = backStackEntry.arguments?.getString("orderId")?.takeIf { it.isNotBlank() }
+            val rentalId = backStackEntry.arguments?.getString("rentalId")?.takeIf { it.isNotBlank() }
+            val amount = backStackEntry.arguments?.getString("amount")?.toDoubleOrNull() ?: 0.0
+            PaymentProofScreen(
+                orderId = orderId,
+                rentalId = rentalId,
+                amount = amount,
+                viewModel = viewModel,
+                onBack = { navController.popBackStack() },
+                onSuccess = {
+                    navController.navigate(Screen.Main.route) {
+                        popUpTo(Screen.Main.route) { inclusive = true }
+                    }
                 }
             )
         }
@@ -177,6 +281,11 @@ fun AppNavHost(
                 onBack = { navController.popBackStack() },
                 onProceedToReview = { id ->
                     navController.navigate(Screen.CheckoutReview.createRoute(id))
+                },
+                onRentalCreated = { rentalId, amount ->
+                    navController.navigate(Screen.PaymentProof.createRoute(rentalId = rentalId, amount = amount)) {
+                        popUpTo(Screen.Main.route)
+                    }
                 }
             )
         }

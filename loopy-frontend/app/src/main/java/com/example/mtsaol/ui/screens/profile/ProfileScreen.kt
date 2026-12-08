@@ -36,6 +36,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -67,6 +68,7 @@ import com.example.mtsaol.ui.theme.LoopyTealMedium
 import com.example.mtsaol.ui.theme.LoopyTextBody
 import com.example.mtsaol.ui.theme.LoopyTextDark
 import com.example.mtsaol.ui.theme.LoopyTextMuted
+import com.example.mtsaol.ui.viewmodel.ActiveMode
 import com.example.mtsaol.ui.viewmodel.MainViewModel
 import java.util.Locale
 
@@ -81,9 +83,11 @@ fun ProfileScreen(
     onPostNewItem: () -> Unit,
     onOpenReviews: (String) -> Unit = {},
     onBack: () -> Unit = {},
+    onSwitchToHome: () -> Unit = {},
     onLogout: () -> Unit
 ) {
     val currentUser by viewModel.currentUser.collectAsState()
+    val activeMode by viewModel.activeMode.collectAsState()
     val items by viewModel.items.collectAsState()
     val reviews by viewModel.reviews.collectAsState()
 
@@ -109,12 +113,73 @@ fun ProfileScreen(
             ?.mapNotNull { it.firstOrNull()?.uppercaseChar() }?.joinToString("") ?: "DR"
     }
 
-    val avgScore = remember(reviews) {
-        if (reviews.isEmpty()) 4.8 else reviews.map { it.rating }.average()
+    var myReviews by remember { mutableStateOf<List<com.example.mtsaol.data.remote.ReviewResponseDto>>(emptyList()) }
+    var isMyReviewsLoading by remember { mutableStateOf(false) }
+    var myReviewsError by remember { mutableStateOf<String?>(null) }
+    var aggAvgScore by remember { mutableStateOf(0.0) }
+    var aggReviewCount by remember { mutableStateOf(0) }
+
+    val myItemsState by viewModel.myItems.collectAsState()
+    val myItemsList = remember(items, myItemsState, currentUser) {
+        (items + myItemsState)
+            .distinctBy { it.id }
+            .filter { it.ownerId == currentUser?.id }
     }
-    val totalReviewCount = remember(reviews) {
-        if (reviews.isEmpty()) 128 else reviews.size
+
+    LaunchedEffect(currentUser?.id, myItemsList.size) {
+        if (currentUser != null) {
+            isMyReviewsLoading = true
+            myReviewsError = null
+            if (myItemsList.isNotEmpty()) {
+                var sumRating = 0.0
+                var sumCount = 0
+                var pending = myItemsList.size
+                myItemsList.forEach { itItem ->
+                    viewModel.fetchItemReviews(itItem.id) { res ->
+                        if (res is com.example.mtsaol.data.remote.NetworkResult.Success) {
+                            sumRating += res.data.averageRating * res.data.totalReviews
+                            sumCount += res.data.totalReviews
+                        } else if (res is com.example.mtsaol.data.remote.NetworkResult.Error && myReviewsError == null) {
+                            myReviewsError = res.message
+                        }
+                        pending -= 1
+                        if (pending <= 0) {
+                            isMyReviewsLoading = false
+                            aggReviewCount = sumCount
+                            aggAvgScore = if (sumCount > 0) sumRating / sumCount else 0.0
+                        }
+                    }
+                }
+            } else if (myItems.isNotEmpty()) {
+                val fallbackId = myItems.first().id
+                viewModel.fetchItemReviews(fallbackId) { res ->
+                    isMyReviewsLoading = false
+                    when (res) {
+                        is com.example.mtsaol.data.remote.NetworkResult.Success -> {
+                            aggReviewCount = res.data.totalReviews
+                            aggAvgScore = res.data.averageRating
+                        }
+                        is com.example.mtsaol.data.remote.NetworkResult.Error -> myReviewsError = res.message
+                    }
+                }
+            } else {
+                viewModel.fetchMyReviews { res ->
+                    isMyReviewsLoading = false
+                    when (res) {
+                        is com.example.mtsaol.data.remote.NetworkResult.Success -> {
+                            myReviews = res.data
+                            aggReviewCount = res.data.size
+                            aggAvgScore = if (res.data.isEmpty()) 0.0 else res.data.map { it.rating }.average()
+                        }
+                        is com.example.mtsaol.data.remote.NetworkResult.Error -> myReviewsError = res.message
+                    }
+                }
+            }
+        }
     }
+
+    val avgScore = aggAvgScore
+    val totalReviewCount = aggReviewCount
 
     Scaffold(
         containerColor = LoopyBgCream,
@@ -247,31 +312,6 @@ fun ProfileScreen(
                                 )
                             }
                         }
-
-                        Spacer(modifier = Modifier.height(14.dp))
-
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = LoopyMintSoft,
-                            border = BorderStroke(1.dp, LoopyMintBorder)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                ClockOutlineIcon(
-                                    tint = LoopyDarkTeal,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "±12 menit",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = LoopyDarkTeal
-                                )
-                            }
-                        }
                     }
                 }
             }
@@ -311,11 +351,12 @@ fun ProfileScreen(
                         Spacer(modifier = Modifier.height(8.dp))
 
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            repeat(5) {
+                            val filledStars = kotlin.math.round(avgScore).toInt().coerceIn(0, 5)
+                            repeat(5) { idx ->
                                 Icon(
                                     imageVector = Icons.Outlined.Star,
                                     contentDescription = null,
-                                    tint = LoopyStarYellow,
+                                    tint = if (idx < filledStars) LoopyStarYellow else LoopyInputBorder,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -328,7 +369,12 @@ fun ProfileScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "from $totalReviewCount reviews",
+                                text = when {
+                                    isMyReviewsLoading -> "Memuat ulasan..."
+                                    !myReviewsError.isNullOrBlank() -> myReviewsError.orEmpty()
+                                    totalReviewCount == 0 -> "Belum ada ulasan"
+                                    else -> "from $totalReviewCount reviews"
+                                },
                                 fontSize = 12.sp,
                                 color = LoopyTextMuted
                             )
@@ -362,6 +408,7 @@ fun ProfileScreen(
                 }
             }
 
+            if (false) {
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -391,7 +438,9 @@ fun ProfileScreen(
                     }
                 }
             }
+            }
 
+            if (false) {
             items(myItems, key = { it.id }) { item ->
                 val (itemAvg, itemRevCount) = viewModel.appRepository.getAverageRating(item.id)
                 Surface(
@@ -488,6 +537,71 @@ fun ProfileScreen(
                                 fontSize = 11.sp,
                                 color = LoopyTextMuted
                             )
+                        }
+                    }
+                }
+            }
+            }
+
+            item {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.White,
+                    border = BorderStroke(1.dp, LoopyInputBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Account Mode (${if (activeMode == ActiveMode.OWNER) "Owner Mode" else "Buyer Mode"})",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = LoopyTextDark
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    viewModel.setActiveMode(ActiveMode.BUYER)
+                                    onSwitchToHome()
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, LoopyDarkTeal),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = if (activeMode == ActiveMode.BUYER) LoopyDarkTeal else Color.White
+                                ),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = "Buyer Mode",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (activeMode == ActiveMode.BUYER) Color.White else LoopyDarkTeal
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    viewModel.setActiveMode(ActiveMode.OWNER)
+                                    onSwitchToHome()
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, LoopyDarkTeal),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = if (activeMode == ActiveMode.OWNER) LoopyDarkTeal else Color.White
+                                ),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = "Owner Mode",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (activeMode == ActiveMode.OWNER) Color.White else LoopyDarkTeal
+                                )
+                            }
                         }
                     }
                 }

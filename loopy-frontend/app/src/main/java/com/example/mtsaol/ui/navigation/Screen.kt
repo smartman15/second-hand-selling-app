@@ -32,6 +32,17 @@ sealed class Screen(val route: String) {
     data object PaymentSuccess : Screen("payment_success/{orderId}") {
         fun createRoute(orderId: String) = "payment_success/$orderId"
     }
+    data object PurchaseCheckout : Screen("purchase_checkout/{itemId}") {
+        fun createRoute(itemId: String) = "purchase_checkout/$itemId"
+    }
+    data object PaymentProof : Screen("payment_proof?orderId={orderId}&rentalId={rentalId}&amount={amount}") {
+        fun createRoute(orderId: String? = null, rentalId: String? = null, amount: Double): String {
+            return "payment_proof?orderId=${orderId.orEmpty()}&rentalId=${rentalId.orEmpty()}&amount=$amount"
+        }
+    }
+    data object TransactionDetail : Screen("transaction_detail/{txType}/{txId}") {
+        fun createRoute(txType: String, txId: String) = "transaction_detail/$txType/$txId"
+    }
     data object RatingReview : Screen("rating_review/{itemId}") {
         fun createRoute(itemId: String) = "rating_review/$itemId"
     }
@@ -40,6 +51,7 @@ sealed class Screen(val route: String) {
 enum class BottomTab(val label: String) {
     HOME("Home"),
     EXPLORE("Explore"),
+    MY_LISTINGS("My Listings"),
     POST("Post"),
     ACTIVITY("Activity"),
     PROFILE("Profile")

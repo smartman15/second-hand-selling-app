@@ -35,7 +35,7 @@ fun HeroBanner(
             )
     ) {
         Image(
-            painter = painterResource(id = R.drawable.img_hero_banner),
+            painter = painterResource(id = R.drawable.loopy_welcome_hero),
             contentDescription = "Loopy Onboarding Hero Banner",
             contentScale = ContentScale.Crop,
             modifier = Modifier.matchParentSize()

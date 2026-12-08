@@ -19,6 +19,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import coil.compose.SubcomposeAsyncImage
 import java.io.File
 
 @Composable
@@ -31,8 +32,13 @@ fun RentalItemImage(
 ) {
     val context = LocalContext.current
 
-    val localBitmap = remember(imagePath) {
-        if (imagePath.isNotBlank()) {
+    val isRemoteUrl = remember(imagePath) {
+        imagePath.startsWith("http://", ignoreCase = true) ||
+            imagePath.startsWith("https://", ignoreCase = true)
+    }
+
+    val localBitmap = remember(imagePath, isRemoteUrl) {
+        if (!isRemoteUrl && imagePath.isNotBlank()) {
             val file = File(imagePath)
             if (file.exists()) {
                 BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap()
@@ -53,6 +59,29 @@ fun RentalItemImage(
     }
 
     when {
+        isRemoteUrl -> {
+            SubcomposeAsyncImage(
+                model = imagePath,
+                contentDescription = contentDescription,
+                modifier = modifier,
+                contentScale = contentScale,
+                error = {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color(0xFFEFF3F6)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Info,
+                            contentDescription = contentDescription,
+                            tint = Color(0xFF7B8794),
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+                }
+            )
+        }
         localBitmap != null -> {
             Image(
                 bitmap = localBitmap,

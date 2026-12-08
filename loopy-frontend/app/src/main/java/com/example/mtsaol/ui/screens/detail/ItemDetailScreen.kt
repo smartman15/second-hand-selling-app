@@ -8,12 +8,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -49,6 +51,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -64,7 +67,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.mtsaol.data.AppRepository
+import com.example.mtsaol.ui.components.OsmLocationPickerDialog
 import com.example.mtsaol.ui.components.RentalItemImage
+import com.example.mtsaol.ui.screens.profile.CustomerChatListScreen
+import com.example.mtsaol.ui.screens.profile.DemoChatStore
 import com.example.mtsaol.ui.components.ChatBubbleIcon
 import com.example.mtsaol.ui.theme.LoopyBgCream
 import com.example.mtsaol.ui.theme.LoopyDarkTeal
@@ -77,6 +83,7 @@ import com.example.mtsaol.ui.theme.LoopyTealMedium
 import com.example.mtsaol.ui.theme.LoopyTextBody
 import com.example.mtsaol.ui.theme.LoopyTextDark
 import com.example.mtsaol.ui.theme.LoopyTextMuted
+import com.example.mtsaol.ui.viewmodel.ActiveMode
 import com.example.mtsaol.ui.viewmodel.MainViewModel
 import java.util.Locale
 
@@ -86,16 +93,35 @@ fun ItemDetailScreen(
     viewModel: MainViewModel,
     onBack: () -> Unit,
     onRentNow: (String) -> Unit,
+    onBuyNow: (String) -> Unit = {},
     onEditItem: (String) -> Unit,
     onOpenReviews: (String) -> Unit
 ) {
     val context = LocalContext.current
     val items by viewModel.items.collectAsState()
     val currentUser by viewModel.currentUser.collectAsState()
+    val activeMode by viewModel.activeMode.collectAsState()
     val favoriteIds by viewModel.favoriteIds.collectAsState()
-    val allReviews by viewModel.reviews.collectAsState()
+    var showPickupMap by remember { mutableStateOf(false) }
+    var showDemoChat by remember { mutableStateOf(false) }
 
     val item = remember(items, itemId) { items.find { it.id == itemId } }
+
+    if (showDemoChat && item != null) {
+        val thread = remember(item.id, item.ownerId) {
+            DemoChatStore.openOrCreateThread(
+                itemId = item.id,
+                ownerId = item.ownerId,
+                ownerName = item.ownerName,
+                itemTitle = item.title
+            )
+        }
+        CustomerChatListScreen(
+            initialThreadId = thread.id,
+            onBack = { showDemoChat = false }
+        )
+        return
+    }
 
     if (item == null) {
         Column(
@@ -118,8 +144,25 @@ fun ItemDetailScreen(
 
     val isOwner = currentUser?.id == item.ownerId
     val isFavorite = favoriteIds.contains(item.id)
-    val itemReviews = remember(allReviews, item.id) { allReviews.filter { it.itemId == item.id } }
-    val avgRating = if (itemReviews.isEmpty()) 4.9 else itemReviews.map { it.rating }.average()
+    var reviewsSummary by remember { mutableStateOf<com.example.mtsaol.data.remote.ItemReviewsSummaryDto?>(null) }
+    var isReviewsLoading by remember { mutableStateOf(false) }
+    var reviewsError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(item.id) {
+        isReviewsLoading = true
+        reviewsError = null
+        viewModel.fetchItemReviews(item.id) { res ->
+            isReviewsLoading = false
+            when (res) {
+                is com.example.mtsaol.data.remote.NetworkResult.Success -> reviewsSummary = res.data
+                is com.example.mtsaol.data.remote.NetworkResult.Error -> reviewsError = res.message
+            }
+        }
+    }
+
+    val itemReviews = reviewsSummary?.reviews.orEmpty()
+    val avgRating = reviewsSummary?.averageRating ?: 0.0
+    val totalReviewsCount = reviewsSummary?.totalReviews ?: itemReviews.size
 
     var selectedImageIdx by remember { mutableIntStateOf(0) }
     var isDescriptionExpanded by remember { mutableStateOf(false) }
@@ -137,10 +180,28 @@ fun ItemDetailScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .navigationBarsPadding()
                         .padding(horizontal = 20.dp, vertical = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    if (isOwner) {
+                    if (showPickupMap) {
+                        val pLat = item.specifications["Pickup Latitude"]?.toDoubleOrNull()
+                        val pLon = item.specifications["Pickup Longitude"]?.toDoubleOrNull()
+                        val pAddr = item.specifications["Pickup Address"].orEmpty()
+                        if (pLat != null && pLon != null) {
+                            OsmLocationPickerDialog(
+                                title = "Lokasi Self Pickup",
+                                initialLatitude = pLat,
+                                initialLongitude = pLon,
+                                initialAddress = pAddr,
+                                readOnly = true,
+                                onDismiss = { showPickupMap = false },
+                                onConfirm = { _, _, _ -> showPickupMap = false }
+                            )
+                        }
+                    }
+
+                    if (isOwner && activeMode == ActiveMode.OWNER) {
                         OutlinedButton(
                             onClick = { onEditItem(item.id) },
                             shape = RoundedCornerShape(12.dp),
@@ -165,39 +226,91 @@ fun ItemDetailScreen(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Delete", fontWeight = FontWeight.Bold, color = LoopyRedText)
                         }
+                    } else if (isOwner && activeMode == ActiveMode.BUYER) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0xFFF3F4F6),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "Ini adalah listing milik Anda sendiri",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = LoopyTextMuted
+                                )
+                            }
+                        }
                     } else {
                         OutlinedButton(
-                            onClick = { showChatInfoDialog = true },
+                            onClick = { showDemoChat = true },
                             shape = RoundedCornerShape(12.dp),
                             border = BorderStroke(1.dp, LoopyInputBorder),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(50.dp)
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.height(48.dp)
                         ) {
                             ChatBubbleIcon(
                                 tint = LoopyDarkTeal,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(18.dp)
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Chat owner", fontWeight = FontWeight.Bold, color = LoopyDarkTeal)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val pLat = item.specifications["Pickup Latitude"]?.toDoubleOrNull()
+                                val pLon = item.specifications["Pickup Longitude"]?.toDoubleOrNull()
+                                if (pLat != null && pLon != null) {
+                                    showPickupMap = true
+                                } else {
+                                    showChatInfoDialog = true
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, LoopyInputBorder),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .weight(0.8f)
+                                .height(48.dp)
+                        ) {
+                            Text("Location", fontSize = 13.sp, maxLines = 1, fontWeight = FontWeight.Bold, color = LoopyDarkTeal)
                         }
 
-                        Button(
-                            onClick = { onRentNow(item.id) },
-                            enabled = item.stock > 0,
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = LoopyDarkTeal),
-                            modifier = Modifier
-                                .weight(1.1f)
-                                .height(50.dp)
-                        ) {
-                            Icon(Icons.Outlined.DateRange, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = if (item.stock > 0) "Choose date" else "Out of Stock",
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
+                        if (item.transactionType.equals("SALE", ignoreCase = true) || item.transactionType.equals("BOTH", ignoreCase = true)) {
+                            Button(
+                                onClick = { onBuyNow(item.id) },
+                                enabled = item.stock > 0,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = LoopyDarkTeal),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                            ) {
+                                Text("Buy Now", fontSize = 13.sp, maxLines = 1, fontWeight = FontWeight.Bold, color = Color.White)
+                            }
+                        }
+                        if (item.transactionType.equals("RENT", ignoreCase = true) || item.transactionType.equals("BOTH", ignoreCase = true)) {
+                            Button(
+                                onClick = { onRentNow(item.id) },
+                                enabled = item.stock > 0,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = LoopyDarkTeal),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .weight(1.1f)
+                                    .height(48.dp)
+                            ) {
+                                Icon(Icons.Outlined.DateRange, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (item.stock > 0) "Choose date" else "Out of Stock",
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            }
                         }
                     }
                 }
@@ -321,7 +434,7 @@ fun ItemDetailScreen(
                         color = LoopyTextDark
                     )
                     Text(
-                        text = " (${if (itemReviews.isNotEmpty()) itemReviews.size else 28} reviews)",
+                        text = " ($totalReviewsCount reviews)",
                         fontSize = 12.sp,
                         color = LoopyTextMuted
                     )
@@ -464,7 +577,6 @@ fun ItemDetailScreen(
                                 Text("Verified Owner • ${item.ownerLocation}", fontSize = 11.sp, color = LoopyTextMuted)
                             }
                         }
-                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = LoopyTextBody, modifier = Modifier.size(18.dp))
                     }
                 }
 
@@ -509,7 +621,11 @@ fun ItemDetailScreen(
 
                 Spacer(modifier = Modifier.height(8.dp))
 
-                if (itemReviews.isEmpty()) {
+                if (isReviewsLoading) {
+                    Text("Memuat ulasan...", fontSize = 12.sp, color = LoopyTextMuted)
+                } else if (!reviewsError.isNullOrBlank()) {
+                    Text(reviewsError.orEmpty(), fontSize = 12.sp, color = LoopyRedText)
+                } else if (itemReviews.isEmpty()) {
                     Text("Belum ada ulasan tertulis untuk barang ini.", fontSize = 12.sp, color = LoopyTextMuted)
                 } else {
                     itemReviews.take(2).forEach { rev ->
@@ -522,14 +638,21 @@ fun ItemDetailScreen(
                                 .padding(vertical = 4.dp)
                         ) {
                             Column(modifier = Modifier.padding(12.dp)) {
-                                Text(rev.reviewerName, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = LoopyTealMedium)
+                                Text(
+                                    text = rev.user?.name?.ifBlank { rev.user.username } ?: "Pengguna",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    color = LoopyTealMedium
+                                )
                                 Row {
                                     repeat(rev.rating) {
                                         Icon(Icons.Filled.Star, contentDescription = null, tint = LoopyStarYellow, modifier = Modifier.size(13.dp))
                                     }
                                 }
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(rev.comment, fontSize = 12.sp, color = LoopyTextBody)
+                                if (!rev.reviewDesc.isNullOrBlank()) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(rev.reviewDesc, fontSize = 12.sp, color = LoopyTextBody)
+                                }
                             }
                         }
                     }
@@ -542,13 +665,18 @@ fun ItemDetailScreen(
         AlertDialog(
             onDismissRequest = { showDeleteDialog = false },
             title = { Text("Delete Item?", fontWeight = FontWeight.Bold, color = LoopyTextDark) },
-            text = { Text("Apakah kamu yakin ingin menghapus \"${item.title}\"?", color = LoopyTextBody) },
+            text = { Text("Are you sure you want to delete this item? This action cannot be undone.", color = LoopyTextBody) },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        viewModel.deleteItem(item.id)
-                        showDeleteDialog = false
-                        onBack()
+                        viewModel.deleteItemRemote(item.id) { res ->
+                            if (res is com.example.mtsaol.data.remote.NetworkResult.Success) {
+                                showDeleteDialog = false
+                                onBack()
+                            } else {
+                                showDeleteDialog = false
+                            }
+                        }
                     }
                 ) {
                     Text("Delete", color = LoopyRedText, fontWeight = FontWeight.Bold)

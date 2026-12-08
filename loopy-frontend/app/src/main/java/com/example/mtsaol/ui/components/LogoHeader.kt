@@ -26,7 +26,7 @@ fun LogoHeader(
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Image(
-            painter = painterResource(id = R.drawable.ic_logo),
+            painter = painterResource(id = R.drawable.loopy_brand_logo),
             contentDescription = "Loopy Logo Icon",
             modifier = Modifier.size(24.dp)
         )

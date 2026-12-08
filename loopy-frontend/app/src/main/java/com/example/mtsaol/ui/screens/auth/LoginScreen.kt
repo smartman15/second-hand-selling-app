@@ -69,6 +69,7 @@ fun LoginScreen(
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var isLoading by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -192,23 +193,6 @@ fun LoginScreen(
             modifier = Modifier.fillMaxWidth()
         )
 
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // Forgot Password? rata kanan
-        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-            Text(
-                text = "Forgot Password?",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = LoopyTealMedium,
-                modifier = Modifier.clickable {
-                    email = "dito@loopy.id"
-                    password = "123456"
-                    errorMessage = null
-                }
-            )
-        }
-
         if (errorMessage != null) {
             Spacer(modifier = Modifier.height(8.dp))
             Text(
@@ -224,11 +208,18 @@ fun LoginScreen(
         // Tombol Sign In
         Button(
             onClick = {
-                when (val res = viewModel.login(email.trim(), password)) {
-                    is AuthResult.Success -> onLoginSuccess()
-                    is AuthResult.Error -> errorMessage = res.message
+                if (isLoading) return@Button
+                isLoading = true
+                errorMessage = null
+                viewModel.loginRemote(email.trim(), password) { res ->
+                    isLoading = false
+                    when (res) {
+                        is AuthResult.Success -> onLoginSuccess()
+                        is AuthResult.Error -> errorMessage = res.message
+                    }
                 }
             },
+            enabled = !isLoading,
             shape = RoundedCornerShape(10.dp),
             colors = ButtonDefaults.buttonColors(containerColor = LoopyDarkTeal),
             modifier = Modifier

@@ -71,6 +71,7 @@ fun RegisterScreen(
     var passwordVisible by remember { mutableStateOf(false) }
     var confirmVisible by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var isLoading by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -287,20 +288,23 @@ fun RegisterScreen(
         // Tombol Sign Up
         Button(
             onClick = {
-                when (
-                    val res = viewModel.register(
-                        fullName = fullName.trim(),
-                        email = email.trim(),
-                        phone = "081234567890",
-                        location = "Palmerah, Jakarta Barat",
-                        password = password,
-                        confirmPassword = confirmPassword
-                    )
-                ) {
-                    is AuthResult.Success -> onRegisterSuccessToLogin()
-                    is AuthResult.Error -> errorMessage = res.message
+                if (isLoading) return@Button
+                isLoading = true
+                errorMessage = null
+                viewModel.registerRemote(
+                    fullName = fullName.trim(),
+                    email = email.trim(),
+                    password = password,
+                    confirmPassword = confirmPassword
+                ) { res ->
+                    isLoading = false
+                    when (res) {
+                        is AuthResult.Success -> onRegisterSuccessToLogin()
+                        is AuthResult.Error -> errorMessage = res.message
+                    }
                 }
             },
+            enabled = !isLoading,
             shape = RoundedCornerShape(10.dp),
             colors = ButtonDefaults.buttonColors(containerColor = LoopyDarkTeal),
             modifier = Modifier

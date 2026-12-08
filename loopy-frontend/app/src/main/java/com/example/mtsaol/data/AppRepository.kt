@@ -2,9 +2,41 @@ package com.example.mtsaol.data
 
 import android.content.Context
 import android.net.Uri
+import com.example.mtsaol.data.remote.AddItemImageRequest
+import com.example.mtsaol.data.remote.CancellationResponseDto
+import com.example.mtsaol.data.remote.CategoryDto
+import com.example.mtsaol.data.remote.CreateCancellationRequest
+import com.example.mtsaol.data.remote.CreateExtensionRequest
+import com.example.mtsaol.data.remote.CreateItemRequest
+import com.example.mtsaol.data.remote.CreateOrderRequest
+import com.example.mtsaol.data.remote.CreatePaymentRequest
+import com.example.mtsaol.data.remote.CreateRentalRequest
+import com.example.mtsaol.data.remote.CreateReviewRequest
+import com.example.mtsaol.data.remote.DecideExtensionRequest
+import com.example.mtsaol.data.remote.ExtensionResponseDto
+import com.example.mtsaol.data.remote.ItemReviewsSummaryDto
+import com.example.mtsaol.data.remote.NetworkModule
+import com.example.mtsaol.data.remote.NetworkResult
+import com.example.mtsaol.data.remote.OrderResponseDto
+import com.example.mtsaol.data.remote.PayPenaltyRequest
+import com.example.mtsaol.data.remote.PaymentResponseDto
+import com.example.mtsaol.data.remote.RentalPenaltySummaryDto
+import com.example.mtsaol.data.remote.RentalResponseDto
+import com.example.mtsaol.data.remote.RequestPaymentProofUploadUrlRequest
+import com.example.mtsaol.data.remote.RequestUploadUrlRequest
+import com.example.mtsaol.data.remote.ReviewResponseDto
+import com.example.mtsaol.data.remote.UpdateItemRequest
+import com.example.mtsaol.data.remote.safeApiCall
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.asRequestBody
+import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -17,12 +49,57 @@ fun saveUriToInternalStorage(context: Context, uri: Uri): String? {
     return AppRepository.getInstance(context).persistImageUri(uri)
 }
 
+data class ItemImageUploadSummary(
+    val uploadedUrls: List<String>,
+    val errors: List<String>
+) {
+    val hasErrors: Boolean get() = errors.isNotEmpty()
+}
+
 class AppRepository private constructor(private val context: Context) {
 
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val apiService = NetworkModule.apiService
+    private val storageUploadClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(60L, TimeUnit.SECONDS)
+            .readTimeout(60L, TimeUnit.SECONDS)
+            .writeTimeout(60L, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private val _categories = MutableStateFlow<List<CategoryDto>>(emptyList())
+    val categories: StateFlow<List<CategoryDto>> = _categories.asStateFlow()
 
     private val _items = MutableStateFlow<List<RentalItem>>(emptyList())
     val items: StateFlow<List<RentalItem>> = _items.asStateFlow()
+
+    private val _myItems = MutableStateFlow<List<RentalItem>>(emptyList())
+    val myItems: StateFlow<List<RentalItem>> = _myItems.asStateFlow()
+
+    private val _isLoadingItems = MutableStateFlow(false)
+    val isLoadingItems: StateFlow<Boolean> = _isLoadingItems.asStateFlow()
+
+    private val _itemsError = MutableStateFlow<String?>(null)
+    val itemsError: StateFlow<String?> = _itemsError.asStateFlow()
+
+    private val _totalItemsCount = MutableStateFlow(0)
+    val totalItemsCount: StateFlow<Int> = _totalItemsCount.asStateFlow()
+
+    private val _myOrders = MutableStateFlow<List<OrderResponseDto>>(emptyList())
+    val myOrders: StateFlow<List<OrderResponseDto>> = _myOrders.asStateFlow()
+
+    private val _incomingOrders = MutableStateFlow<List<OrderResponseDto>>(emptyList())
+    val incomingOrders: StateFlow<List<OrderResponseDto>> = _incomingOrders.asStateFlow()
+
+    private val _myRentals = MutableStateFlow<List<RentalResponseDto>>(emptyList())
+    val myRentals: StateFlow<List<RentalResponseDto>> = _myRentals.asStateFlow()
+
+    private val _incomingRentals = MutableStateFlow<List<RentalResponseDto>>(emptyList())
+    val incomingRentals: StateFlow<List<RentalResponseDto>> = _incomingRentals.asStateFlow()
+
+    private val _myCancellations = MutableStateFlow<List<CancellationResponseDto>>(emptyList())
+    val myCancellations: StateFlow<List<CancellationResponseDto>> = _myCancellations.asStateFlow()
 
     private val _orders = MutableStateFlow<List<RentalOrder>>(emptyList())
     val orders: StateFlow<List<RentalOrder>> = _orders.asStateFlow()
@@ -41,6 +118,519 @@ class AppRepository private constructor(private val context: Context) {
 
     init {
         loadAllData()
+    }
+
+    fun clearItemsError() {
+        _itemsError.value = null
+    }
+
+    suspend fun fetchCategories(): NetworkResult<List<CategoryDto>> {
+        return when (val result = safeApiCall { apiService.getCategories() }) {
+            is NetworkResult.Success -> {
+                _categories.value = result.data
+                result
+            }
+            is NetworkResult.Error -> {
+                _itemsError.value = result.message
+                result
+            }
+        }
+    }
+
+    suspend fun fetchItems(
+        page: Int? = null,
+        limit: Int? = null,
+        categoryId: String? = null,
+        transactionType: String? = null
+    ): NetworkResult<List<RentalItem>> {
+        _isLoadingItems.value = true
+        _itemsError.value = null
+        return when (
+            val result = safeApiCall {
+                apiService.getItems(
+                    page = page,
+                    limit = limit,
+                    categoryId = categoryId,
+                    transactionType = transactionType
+                )
+            }
+        ) {
+            is NetworkResult.Success -> {
+                val mapped = result.data.items.map { it.toRentalItem() }
+                _items.value = if (page != null && page > 1) {
+                    _items.value + mapped
+                } else {
+                    mapped
+                }
+                _totalItemsCount.value = result.data.total
+                _isLoadingItems.value = false
+                NetworkResult.Success(mapped)
+            }
+            is NetworkResult.Error -> {
+                _isLoadingItems.value = false
+                _itemsError.value = result.message
+                result
+            }
+        }
+    }
+
+    suspend fun fetchMyItems(): NetworkResult<List<RentalItem>> {
+        _isLoadingItems.value = true
+        _itemsError.value = null
+        return when (val result = safeApiCall { apiService.getMyItems() }) {
+            is NetworkResult.Success -> {
+                android.util.Log.d("LOOPY_DELETE_DEBUG", "fetchMyItems rawCount=${result.data.size} statuses=${result.data.map { "${it.itemId}:${it.itemStatus}" }}")
+                val mapped = result.data
+                    .filter { !it.itemStatus.equals("INACTIVE", ignoreCase = true) }
+                    .map { it.toRentalItem() }
+                _myItems.value = mapped
+                android.util.Log.d("LOOPY_DELETE_DEBUG", "fetchMyItems filteredCount=${mapped.size}")
+                _isLoadingItems.value = false
+                NetworkResult.Success(mapped)
+            }
+            is NetworkResult.Error -> {
+                _isLoadingItems.value = false
+                _itemsError.value = result.message
+                result
+            }
+        }
+    }
+
+    suspend fun createItemRemote(request: CreateItemRequest): NetworkResult<RentalItem> {
+        _isLoadingItems.value = true
+        _itemsError.value = null
+        return when (val result = safeApiCall { apiService.createItem(request) }) {
+            is NetworkResult.Success -> {
+                val created = result.data.toRentalItem()
+                _items.value = listOf(created) + _items.value
+                _myItems.value = listOf(created) + _myItems.value
+                _isLoadingItems.value = false
+                NetworkResult.Success(created)
+            }
+            is NetworkResult.Error -> {
+                _isLoadingItems.value = false
+                _itemsError.value = result.message
+                result
+            }
+        }
+    }
+
+    suspend fun updateItemRemote(itemId: String, request: UpdateItemRequest): NetworkResult<RentalItem> {
+        _isLoadingItems.value = true
+        _itemsError.value = null
+        return when (val result = safeApiCall { apiService.updateItem(itemId, request) }) {
+            is NetworkResult.Success -> {
+                val updated = result.data.toRentalItem()
+                _items.value = _items.value.map { if (it.id == itemId) updated else it }
+                _myItems.value = _myItems.value.map { if (it.id == itemId) updated else it }
+                _isLoadingItems.value = false
+                NetworkResult.Success(updated)
+            }
+            is NetworkResult.Error -> {
+                _isLoadingItems.value = false
+                _itemsError.value = result.message
+                result
+            }
+        }
+    }
+
+    suspend fun deleteItemRemote(itemId: String): NetworkResult<Unit> {
+        android.util.Log.d("LOOPY_DELETE_DEBUG", "AppRepository.deleteItemRemote start item=$itemId")
+        _isLoadingItems.value = true
+        _itemsError.value = null
+        return when (val result = safeApiCall { apiService.deleteItem(itemId) }) {
+            is NetworkResult.Success -> {
+                android.util.Log.d("LOOPY_DELETE_DEBUG", "AppRepository.deleteItemRemote SUCCESS item=$itemId")
+                _items.value = _items.value.filterNot { it.id == itemId }
+                _myItems.value = _myItems.value.filterNot { it.id == itemId }
+                _isLoadingItems.value = false
+                result
+            }
+            is NetworkResult.Error -> {
+                android.util.Log.e("LOOPY_DELETE_DEBUG", "AppRepository.deleteItemRemote ERROR item=$itemId msg=${result.message}")
+                _isLoadingItems.value = false
+                _itemsError.value = result.message
+                result
+            }
+        }
+    }
+
+    suspend fun uploadItemImages(
+        itemId: String,
+        localFilePaths: List<String>
+    ): ItemImageUploadSummary {
+        val uploadedUrls = mutableListOf<String>()
+        val errors = mutableListOf<String>()
+        val maxBytes = 5 * 1024 * 1024L
+
+        for ((index, path) in localFilePaths.withIndex()) {
+            val label = "Gambar #${index + 1}"
+            val file = File(path)
+            if (!file.exists() || !file.isFile) {
+                errors.add("$label: File tidak ditemukan.")
+                continue
+            }
+            val fileSize = file.length()
+            if (fileSize <= 0L) {
+                errors.add("$label: File kosong.")
+                continue
+            }
+            if (fileSize > maxBytes) {
+                errors.add("$label: Ukuran file melebihi batas maksimal 5 MB.")
+                continue
+            }
+            val mimeType = detectImageMimeType(file)
+            if (mimeType == null) {
+                errors.add("$label: Format harus JPEG, PNG, atau WebP.")
+                continue
+            }
+
+            // 1. Request signed upload URL dari backend
+            val urlResult = safeApiCall {
+                apiService.requestItemImageUploadUrl(
+                    itemId = itemId,
+                    request = RequestUploadUrlRequest(
+                        mimeType = mimeType,
+                        fileSize = fileSize.toInt()
+                    )
+                )
+            }
+            if (urlResult is NetworkResult.Error) {
+                errors.add("$label: Gagal mendapatkan URL unggah (${urlResult.message}).")
+                continue
+            }
+            val uploadInfo = (urlResult as NetworkResult.Success).data
+            val publicUrl = uploadInfo.publicUrl
+            if (publicUrl.isNullOrBlank()) {
+                errors.add("$label: Backend tidak mengembalikan publicUrl.")
+                continue
+            }
+
+            // 2. Upload binary file ke Supabase Storage via HTTP PUT (tanpa JWT backend)
+            val putResult = uploadBinaryToSignedUrl(
+                signedUrl = uploadInfo.signedUrl,
+                file = file,
+                mimeType = mimeType
+            )
+            if (putResult is NetworkResult.Error) {
+                errors.add("$label: Gagal mengunggah file ke storage (${putResult.message}).")
+                continue
+            }
+
+            // 3. Daftarkan publicUrl ke item di backend
+            val registerResult = safeApiCall {
+                apiService.addItemImage(
+                    itemId = itemId,
+                    request = AddItemImageRequest(imageUrl = publicUrl)
+                )
+            }
+            if (registerResult is NetworkResult.Error) {
+                errors.add("$label: File sudah terunggah ke storage tetapi gagal didaftarkan ke item (${registerResult.message}).")
+                continue
+            }
+
+            uploadedUrls.add(publicUrl)
+        }
+
+        if (uploadedUrls.isNotEmpty()) {
+            _items.value = _items.value.map { item ->
+                if (item.id == itemId) {
+                    item.copy(imagePaths = (item.imagePaths + uploadedUrls).distinct())
+                } else {
+                    item
+                }
+            }
+            _myItems.value = _myItems.value.map { item ->
+                if (item.id == itemId) {
+                    item.copy(imagePaths = (item.imagePaths + uploadedUrls).distinct())
+                } else {
+                    item
+                }
+            }
+        }
+
+        return ItemImageUploadSummary(
+            uploadedUrls = uploadedUrls,
+            errors = errors
+        )
+    }
+
+    private suspend fun uploadBinaryToSignedUrl(
+        signedUrl: String,
+        file: File,
+        mimeType: String
+    ): NetworkResult<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val requestBody = file.asRequestBody(mimeType.toMediaType())
+            val request = Request.Builder()
+                .url(signedUrl)
+                .put(requestBody)
+                .header("Content-Type", mimeType)
+                .build()
+
+            storageUploadClient.newCall(request).execute().use { response ->
+                if (response.isSuccessful) {
+                    NetworkResult.Success(Unit)
+                } else {
+                    NetworkResult.Error(
+                        message = "Storage HTTP ${response.code}",
+                        code = response.code
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            NetworkResult.Error(
+                message = e.localizedMessage ?: "Gagal mengunggah ke storage"
+            )
+        }
+    }
+
+    private fun detectImageMimeType(file: File): String? {
+        return when (file.extension.lowercase(Locale.ROOT)) {
+            "jpg", "jpeg" -> "image/jpeg"
+            "png" -> "image/png"
+            "webp" -> "image/webp"
+            else -> null
+        }
+    }
+
+    suspend fun fetchBuyerTransactions() {
+        val ordersRes = safeApiCall { apiService.getMyOrders() }
+        if (ordersRes is NetworkResult.Success) _myOrders.value = ordersRes.data
+        val rentalsRes = safeApiCall { apiService.getMyRentals() }
+        if (rentalsRes is NetworkResult.Success) _myRentals.value = rentalsRes.data
+        val cancelRes = safeApiCall { apiService.getMyCancellations() }
+        if (cancelRes is NetworkResult.Success) _myCancellations.value = cancelRes.data
+    }
+
+    suspend fun fetchOwnerTransactions() {
+        val ordersRes = safeApiCall { apiService.getIncomingOrders() }
+        if (ordersRes is NetworkResult.Success) _incomingOrders.value = ordersRes.data
+        val rentalsRes = safeApiCall { apiService.getIncomingRentals() }
+        if (rentalsRes is NetworkResult.Success) _incomingRentals.value = rentalsRes.data
+        val cancelRes = safeApiCall { apiService.getMyCancellations() }
+        if (cancelRes is NetworkResult.Success) _myCancellations.value = cancelRes.data
+    }
+
+    suspend fun createOrderRemote(itemId: String, shippingAddress: String?): NetworkResult<OrderResponseDto> {
+        val res = safeApiCall { apiService.createOrder(CreateOrderRequest(itemId = itemId, shippingAddress = shippingAddress)) }
+        if (res is NetworkResult.Success) {
+            _myOrders.value = listOf(res.data) + _myOrders.value
+        }
+        return res
+    }
+
+    suspend fun createRentalRemote(
+        itemId: String,
+        startDate: String,
+        endDate: String,
+        shippingAddress: String?
+    ): NetworkResult<RentalResponseDto> {
+        val res = safeApiCall {
+            apiService.createRental(
+                CreateRentalRequest(
+                    itemId = itemId,
+                    startDate = startDate,
+                    endDate = endDate,
+                    shippingAddress = shippingAddress
+                )
+            )
+        }
+        if (res is NetworkResult.Success) {
+            _myRentals.value = listOf(res.data) + _myRentals.value
+        }
+        return res
+    }
+
+    suspend fun submitPaymentWithProof(
+        orderId: String? = null,
+        rentalId: String? = null,
+        paymentMethod: String,
+        paymentAmount: Double,
+        localFilePath: String
+    ): NetworkResult<PaymentResponseDto> {
+        val file = File(localFilePath)
+        if (!file.exists() || !file.isFile || file.length() <= 0L) {
+            return NetworkResult.Error("File bukti pembayaran tidak ditemukan.")
+        }
+        if (file.length() > 5 * 1024 * 1024L) {
+            return NetworkResult.Error("Ukuran file bukti pembayaran maksimal 5 MB.")
+        }
+        val mimeType = detectImageMimeType(file)
+            ?: return NetworkResult.Error("Format bukti pembayaran harus JPEG, PNG, atau WebP.")
+
+        val urlRes = safeApiCall {
+            apiService.requestPaymentProofUploadUrl(
+                RequestPaymentProofUploadUrlRequest(
+                    mimeType = mimeType,
+                    fileSize = file.length().toInt(),
+                    orderId = orderId,
+                    rentalId = rentalId
+                )
+            )
+        }
+        if (urlRes is NetworkResult.Error) return urlRes
+        val uploadInfo = (urlRes as NetworkResult.Success).data
+        val proofRef = uploadInfo.publicUrl?.takeIf { it.isNotBlank() }
+            ?: uploadInfo.path.takeIf { it.isNotBlank() }
+            ?: return NetworkResult.Error("URL bukti pembayaran tidak tersedia.")
+
+        val putRes = uploadBinaryToSignedUrl(uploadInfo.signedUrl, file, mimeType)
+        if (putRes is NetworkResult.Error) return putRes
+
+        return safeApiCall {
+            apiService.submitPayment(
+                CreatePaymentRequest(
+                    orderId = orderId,
+                    rentalId = rentalId,
+                    paymentMethod = paymentMethod,
+                    paymentAmount = paymentAmount,
+                    proofUrl = proofRef
+                )
+            )
+        }
+    }
+
+    suspend fun createCancellationRemote(
+        orderId: String? = null,
+        rentalId: String? = null,
+        reason: String
+    ): NetworkResult<CancellationResponseDto> {
+        val res = safeApiCall {
+            apiService.createCancellation(
+                CreateCancellationRequest(
+                    orderId = orderId,
+                    rentalId = rentalId,
+                    cancellationReason = reason
+                )
+            )
+        }
+        if (res is NetworkResult.Success) {
+            _myCancellations.value = listOf(res.data) + _myCancellations.value
+        }
+        return res
+    }
+
+    suspend fun requestExtensionRemote(
+        rentalId: String,
+        requestedEndDate: String
+    ): NetworkResult<ExtensionResponseDto> {
+        return safeApiCall {
+            apiService.requestExtension(rentalId, CreateExtensionRequest(requestedEndDate))
+        }
+    }
+
+    suspend fun decideExtensionRemote(
+        extensionId: String,
+        decision: String
+    ): NetworkResult<ExtensionResponseDto> {
+        return safeApiCall {
+            apiService.decideExtension(extensionId, DecideExtensionRequest(decision))
+        }
+    }
+
+    suspend fun fetchItemReviews(itemId: String): NetworkResult<ItemReviewsSummaryDto> {
+        return safeApiCall { apiService.getItemReviews(itemId) }
+    }
+
+    suspend fun fetchMyReviews(): NetworkResult<List<ReviewResponseDto>> {
+        return safeApiCall { apiService.getMyReviews() }
+    }
+
+    suspend fun submitReviewRemote(
+        orderId: String? = null,
+        rentalId: String? = null,
+        rating: Int,
+        reviewDesc: String?
+    ): NetworkResult<ReviewResponseDto> {
+        return safeApiCall {
+            apiService.createReview(
+                CreateReviewRequest(
+                    orderId = orderId,
+                    rentalId = rentalId,
+                    rating = rating,
+                    reviewDesc = reviewDesc?.trim()?.takeIf { it.isNotEmpty() }
+                )
+            )
+        }
+    }
+
+    suspend fun fetchRentalPenalty(rentalId: String): NetworkResult<RentalPenaltySummaryDto> {
+        return safeApiCall { apiService.getRentalPenalty(rentalId) }
+    }
+
+    suspend fun payPenaltyWithProof(
+        rentalId: String,
+        paymentMethod: String,
+        localFilePath: String
+    ): NetworkResult<PaymentResponseDto> {
+        val file = File(localFilePath)
+        if (!file.exists() || !file.isFile || file.length() <= 0L) {
+            return NetworkResult.Error("File bukti pembayaran denda tidak ditemukan.")
+        }
+        val mimeType = detectImageMimeType(file)
+            ?: return NetworkResult.Error("Format bukti pembayaran harus JPEG, PNG, atau WebP.")
+
+        val urlRes = safeApiCall {
+            apiService.requestPaymentProofUploadUrl(
+                RequestPaymentProofUploadUrlRequest(
+                    mimeType = mimeType,
+                    fileSize = file.length().toInt(),
+                    rentalId = rentalId
+                )
+            )
+        }
+        if (urlRes is NetworkResult.Error) return urlRes
+        val uploadInfo = (urlRes as NetworkResult.Success).data
+        val proofRef = uploadInfo.publicUrl?.takeIf { it.isNotBlank() }
+            ?: uploadInfo.path.takeIf { it.isNotBlank() }
+            ?: return NetworkResult.Error("URL bukti pembayaran tidak tersedia.")
+
+        val putRes = uploadBinaryToSignedUrl(uploadInfo.signedUrl, file, mimeType)
+        if (putRes is NetworkResult.Error) return putRes
+
+        return safeApiCall {
+            apiService.payPenalty(
+                rentalId = rentalId,
+                request = PayPenaltyRequest(
+                    paymentMethod = paymentMethod,
+                    proofUrl = proofRef
+                )
+            )
+        }
+    }
+
+    suspend fun confirmOrderReceivedRemote(orderId: String): NetworkResult<Unit> {
+        val res = safeApiCall { apiService.confirmOrderReceived(orderId) }
+        return when (res) {
+            is NetworkResult.Success -> {
+                fetchBuyerTransactions()
+                NetworkResult.Success(Unit)
+            }
+            is NetworkResult.Error -> res
+        }
+    }
+
+    suspend fun confirmRentalReceivedRemote(rentalId: String): NetworkResult<Unit> {
+        val res = safeApiCall { apiService.confirmRentalReceived(rentalId) }
+        return when (res) {
+            is NetworkResult.Success -> {
+                fetchBuyerTransactions()
+                NetworkResult.Success(Unit)
+            }
+            is NetworkResult.Error -> res
+        }
+    }
+
+    suspend fun confirmRentalReturnRemote(rentalId: String): NetworkResult<Unit> {
+        val res = safeApiCall { apiService.confirmRentalReturn(rentalId) }
+        return when (res) {
+            is NetworkResult.Success -> {
+                fetchOwnerTransactions()
+                NetworkResult.Success(Unit)
+            }
+            is NetworkResult.Error -> res
+        }
     }
 
     private fun loadAllData() {

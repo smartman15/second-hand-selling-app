@@ -24,8 +24,8 @@ data class UserAccount(
     val phone: String = "",
     val location: String = "Jakarta Selatan",
     val bio: String = "",
-    val passwordHash: String,
-    val passwordSalt: String,
+    val passwordHash: String = "",
+    val passwordSalt: String = "",
     val createdAt: Long = System.currentTimeMillis()
 )
 
@@ -65,6 +65,8 @@ data class RentalItem(
     val availableUntilMillis: Long = System.currentTimeMillis() + 365L * 24 * 60 * 60 * 1000,
     val minRentDuration: Int = 1,
     val maxRentDuration: Int = 30,
+    val transactionType: String = "RENT",
+    val sellingPrice: Long? = null,
     val createdAt: Long = System.currentTimeMillis()
 ) {
     fun effectivePrice(unit: RentUnit = defaultRentUnit): Long {

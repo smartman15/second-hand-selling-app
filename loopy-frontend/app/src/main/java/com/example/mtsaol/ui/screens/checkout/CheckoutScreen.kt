@@ -59,6 +59,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.mtsaol.data.AppRepository
 import com.example.mtsaol.data.RentUnit
+import com.example.mtsaol.data.remote.NetworkModule
+import com.example.mtsaol.data.remote.NetworkResult
+import com.example.mtsaol.data.remote.safeApiCall
 import com.example.mtsaol.ui.components.InteractiveRentalCalendar
 import com.example.mtsaol.ui.components.RentalItemImage
 import com.example.mtsaol.ui.theme.LoopyBgCream
@@ -75,6 +78,7 @@ import com.example.mtsaol.ui.theme.LoopyTextDark
 import com.example.mtsaol.ui.theme.LoopyTextMuted
 import com.example.mtsaol.ui.viewmodel.MainViewModel
 import com.example.mtsaol.ui.viewmodel.PendingCheckoutDraft
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -86,7 +90,8 @@ fun CheckoutScreen(
     itemId: String,
     viewModel: MainViewModel,
     onBack: () -> Unit,
-    onProceedToReview: (String) -> Unit
+    onProceedToReview: (String) -> Unit,
+    onRentalCreated: (rentalId: String, amount: Double) -> Unit = { _, _ -> }
 ) {
     val items by viewModel.items.collectAsState()
     val currentUser by viewModel.currentUser.collectAsState()
@@ -111,6 +116,8 @@ fun CheckoutScreen(
     var hoursCount by remember { mutableIntStateOf(4) }
     var showCalendarDialog by remember { mutableStateOf(false) }
     var showReviewModal by remember { mutableStateOf(false) }
+    var isSubmitting by remember { mutableStateOf(false) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
 
     var selectedDelivery by remember { mutableStateOf("Self-pickup") }
     var deliveryAddress by remember { mutableStateOf(currentUser?.location?.ifBlank { "Jl. Raya Kb. Jeruk No. 27, Kemanggisan" } ?: "Jl. Raya Kb. Jeruk No. 27, Kemanggisan") }
@@ -143,8 +150,7 @@ fun CheckoutScreen(
 
     val unitPrice = item.effectivePrice(selectedRentUnit)
     val rentalFee = unitPrice * durationCount
-    val deliveryFee = if (selectedDelivery == "Self-pickup") 0L else 20000L
-    val rentalSubtotal = rentalFee + deliveryFee
+    val rentalSubtotal = rentalFee
     val refundableDeposit = (unitPrice * 0.5).toLong().coerceAtLeast(20000L)
     val estimatedTotal = rentalSubtotal + refundableDeposit
 
@@ -437,85 +443,32 @@ fun CheckoutScreen(
 
             HorizontalDivider(color = LoopyInputBorder)
 
-            // Delivery method persis Checkout #1.png
+            // Delivery method (Self Pickup tetap)
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Delivery method", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = LoopyTextDark)
-                Text("Choose a pickup method that suits your needs.", fontSize = 11.sp, color = LoopyTextMuted)
+                Text("Delivery Method", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = LoopyTextDark)
 
-                val isPickup = selectedDelivery == "Self-pickup"
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = Color.White,
-                    border = BorderStroke(if (isPickup) 1.5.dp else 1.dp, if (isPickup) LoopyDarkTeal else LoopyInputBorder),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { selectedDelivery = "Self-pickup" }
+                    border = BorderStroke(1.5.dp, LoopyDarkTeal),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
                         modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Filled.LocationOn, contentDescription = null, tint = LoopyDarkTeal, modifier = Modifier.size(22.dp))
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column {
-                                Text("Self-pickup", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = LoopyTextDark)
+                        Icon(Icons.Filled.LocationOn, contentDescription = null, tint = LoopyDarkTeal, modifier = Modifier.size(22.dp))
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text("Self Pickup", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = LoopyTextDark)
+                            if (item.location.isNotBlank()) {
                                 Text(item.location, fontSize = 12.sp, color = LoopyTextMuted)
                             }
-                        }
-                        RadioButton(
-                            selected = isPickup,
-                            onClick = { selectedDelivery = "Self-pickup" },
-                            colors = RadioButtonDefaults.colors(selectedColor = LoopyDarkTeal)
-                        )
-                    }
-                }
-
-                val isDelivered = selectedDelivery != "Self-pickup"
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = Color.White,
-                    border = BorderStroke(if (isDelivered) 1.5.dp else 1.dp, if (isDelivered) LoopyDarkTeal else LoopyInputBorder),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { selectedDelivery = "Delivered by owner" }
-                ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                Icon(Icons.Outlined.Place, contentDescription = null, tint = LoopyDarkTeal, modifier = Modifier.size(22.dp))
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column {
-                                    Text("Delivered by owner (max. 7 km)", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = LoopyTextDark)
-                                    Text("+ Rp 20.000", fontSize = 12.sp, color = LoopyTextMuted)
-                                }
-                            }
-                            RadioButton(
-                                selected = isDelivered,
-                                onClick = { selectedDelivery = "Delivered by owner" },
-                                colors = RadioButtonDefaults.colors(selectedColor = LoopyDarkTeal)
-                            )
-                        }
-
-                        if (isDelivered) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            OutlinedTextField(
-                                value = deliveryAddress,
-                                onValueChange = { deliveryAddress = it },
-                                singleLine = true,
-                                shape = RoundedCornerShape(10.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor = LoopyBgCream,
-                                    unfocusedContainerColor = LoopyBgCream,
-                                    focusedBorderColor = LoopyDarkTeal,
-                                    unfocusedBorderColor = LoopyInputBorder
-                                ),
-                                modifier = Modifier.fillMaxWidth()
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "Buyer mengambil barang langsung di lokasi pickup yang ditentukan Owner.",
+                                fontSize = 11.sp,
+                                color = LoopyTextMuted
                             )
                         }
                     }
@@ -536,10 +489,6 @@ fun CheckoutScreen(
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("Rental fee ($durationCount ${selectedRentUnit.label})", fontSize = 13.sp, color = LoopyTextBody)
                             Text(AppRepository.formatRupiah(rentalFee), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = LoopyTextDark)
-                        }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Delivery fee", fontSize = 13.sp, color = LoopyTextBody)
-                            Text(AppRepository.formatRupiah(deliveryFee), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = LoopyTextDark)
                         }
 
                         HorizontalDivider(color = LoopyInputBorder)
@@ -670,11 +619,6 @@ fun CheckoutScreen(
                     }
 
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Delivery fee", fontSize = 13.sp, color = LoopyTextBody)
-                        Text(AppRepository.formatRupiah(deliveryFee), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = LoopyTextDark)
-                    }
-
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("Refundable deposit", fontSize = 13.sp, color = LoopyTextBody)
                         Text(AppRepository.formatRupiah(refundableDeposit), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = LoopyTextDark)
                     }
@@ -700,26 +644,46 @@ fun CheckoutScreen(
                                     quantity = 1
                                 )
                             )
-                            val result = viewModel.createRentalOrder(
-                                item = item,
-                                rentUnit = selectedRentUnit,
-                                startDateMillis = startDateMillis!!,
-                                endDateMillis = effectiveEndMillis,
-                                durationCount = durationCount,
-                                quantity = 1,
-                                deliveryMethod = selectedDelivery,
-                                deliveryAddress = if (selectedDelivery == "Self-pickup") item.location else deliveryAddress,
-                                notes = ""
-                            )
-                            result.onSuccess { createdOrder ->
-                                if (kotlin.random.Random.nextBoolean()) {
-                                    viewModel.updateOrderStatus(createdOrder.id, com.example.mtsaol.data.OrderStatus.APPROVED)
+                            if (isSubmitting) return@Button
+                            isSubmitting = true
+                            errorMessage = null
+                            val isoFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+                            val startIso = isoFmt.format(Date(startDateMillis!!))
+                            val endIso = isoFmt.format(Date(effectiveEndMillis))
+                            val shippingAddr = if (selectedDelivery == "Self-pickup") {
+                                item.location.ifBlank { "Self-pickup" }
+                            } else {
+                                deliveryAddress.trim().ifBlank { "Meetup" }
+                            }
+
+                            scope.launch {
+                                val availRes = safeApiCall {
+                                    NetworkModule.apiService.checkRentalAvailability(
+                                        itemId = item.id,
+                                        startDate = startIso,
+                                        endDate = endIso
+                                    )
                                 }
-                                showReviewModal = false
-                                onProceedToReview(item.id)
-                            }.onFailure { err ->
-                                showReviewModal = false
-                                errorMessage = err.message
+                                if (availRes is NetworkResult.Success && !availRes.data.available) {
+                                    isSubmitting = false
+                                    showReviewModal = false
+                                    errorMessage = availRes.data.reason ?: "Tanggal yang dipilih tidak tersedia."
+                                    return@launch
+                                }
+
+                                viewModel.createRentalRemote(
+                                    itemId = item.id,
+                                    startDate = startIso,
+                                    endDate = endIso,
+                                    shippingAddress = shippingAddr
+                                ) { res ->
+                                    isSubmitting = false
+                                    showReviewModal = false
+                                    when (res) {
+                                        is NetworkResult.Success -> onRentalCreated(res.data.rentalId, res.data.totalPayment)
+                                        is NetworkResult.Error -> errorMessage = res.message
+                                    }
+                                }
                             }
                         },
                         shape = RoundedCornerShape(12.dp),

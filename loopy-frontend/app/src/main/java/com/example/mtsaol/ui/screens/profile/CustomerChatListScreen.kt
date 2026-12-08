@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.mtsaol.ui.components.OsmLocationPickerDialog
 import com.example.mtsaol.ui.theme.LoopyBgCream
 import com.example.mtsaol.ui.theme.LoopyDarkTeal
 import com.example.mtsaol.ui.theme.LoopyInputBorder
@@ -62,56 +64,74 @@ data class CustomerThread(
     val itemTitle: String,
     val timeLabel: String,
     val unreadCount: Int,
-    val messages: MutableList<Pair<Boolean, String>> // true = owner (me), false = customer
+    val messages: MutableList<Pair<Boolean, String>>, // true = buyer/me, false = owner (simulasi)
+    val itemId: String = "",
+    val ownerId: String = ""
 )
+
+object DemoChatStore {
+    val threads = androidx.compose.runtime.mutableStateListOf(
+        CustomerThread(
+            id = "c1",
+            customerName = "Rina Wijaya",
+            initials = "RW",
+            itemTitle = "Fujifilm X-T30 II Mirrorless",
+            timeLabel = "10:42",
+            unreadCount = 0,
+            messages = androidx.compose.runtime.mutableStateListOf(
+                false to "Halo! Barang tersedia untuk Self Pickup."
+            ),
+            itemId = "22222222-2222-4222-8222-222222222201",
+            ownerId = "11111111-1111-4111-8111-111111111101"
+        )
+    )
+
+    fun openOrCreateThread(
+        itemId: String,
+        ownerId: String,
+        ownerName: String,
+        itemTitle: String
+    ): CustomerThread {
+        val existing = threads.find { it.itemId == itemId && it.ownerId == ownerId }
+        if (existing != null) return existing
+
+        val initials = ownerName.trim().split(" ").take(2)
+            .mapNotNull { it.firstOrNull()?.uppercaseChar() }
+            .joinToString("")
+            .ifEmpty { "OW" }
+
+        val created = CustomerThread(
+            id = "chat_${itemId.take(8)}_${ownerId.take(8)}",
+            customerName = ownerName.ifBlank { "Owner Loopy" },
+            initials = initials,
+            itemTitle = itemTitle,
+            timeLabel = "Baru saja",
+            unreadCount = 0,
+            messages = androidx.compose.runtime.mutableStateListOf(
+                false to "Halo! Silakan tanyakan detail atau jadwal Self Pickup untuk $itemTitle."
+            ),
+            itemId = itemId,
+            ownerId = ownerId
+        )
+        threads.add(0, created)
+        return created
+    }
+}
 
 @Composable
 fun CustomerChatListScreen(
+    initialThreadId: String? = null,
     onBack: () -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
-    var activeThread by remember { mutableStateOf<CustomerThread?>(null) }
-    var replyText by remember { mutableStateOf("") }
-
-    val threads = remember {
-        mutableStateListOf(
-            CustomerThread(
-                id = "chat_1",
-                customerName = "Ayu Rahma",
-                initials = "AR",
-                itemTitle = "Fujifilm X-T30 II",
-                timeLabel = "10:42",
-                unreadCount = 2,
-                messages = mutableStateListOf(
-                    false to "Halo kak, untuk Fujifilm X-T30 II tanggal besok masih available?",
-                    false to "Kalau ambil self-pickup di Palmerah jam 9 pagi bisa ya?"
-                )
-            ),
-            CustomerThread(
-                id = "chat_2",
-                customerName = "Dimas Pratama",
-                initials = "DP",
-                itemTitle = "Macbook Air M4",
-                timeLabel = "Yesterday",
-                unreadCount = 1,
-                messages = mutableStateListOf(
-                    false to "Permisi kak, kelengkapannya sudah termasuk charger original dan sleeve?"
-                )
-            ),
-            CustomerThread(
-                id = "chat_3",
-                customerName = "Rina Febrianti",
-                initials = "RF",
-                itemTitle = "Sony A7C Kit",
-                timeLabel = "2 days ago",
-                unreadCount = 0,
-                messages = mutableStateListOf(
-                    false to "Terima kasih kak, kameranya mulus banget kemarin dipakai liputan.",
-                    true to "Sama-sama kak Rina! Ditunggu next rental-nya ya."
-                )
-            )
+    var activeThread by remember(initialThreadId) {
+        mutableStateOf(
+            if (initialThreadId != null) DemoChatStore.threads.find { it.id == initialThreadId } else null
         )
     }
+    var replyText by remember { mutableStateOf("") }
+
+    val threads = DemoChatStore.threads
 
     // Jika sedang membuka ruang obrolan dengan salah satu customer
     val opened = activeThread
@@ -191,6 +211,25 @@ fun CustomerChatListScreen(
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    var showMeetupMapDialog by remember { mutableStateOf(false) }
+
+                    if (showMeetupMapDialog) {
+                        OsmLocationPickerDialog(
+                            title = "Pilih Lokasi Meetup",
+                            onDismiss = { showMeetupMapDialog = false },
+                            onConfirm = { address, lat, lon ->
+                                showMeetupMapDialog = false
+                                opened.messages.add(
+                                    true to "📍 Meetup Proposal: $address (${"%.5f".format(lat)}, ${"%.5f".format(lon)})"
+                                )
+                            }
+                        )
+                    }
+
+                    IconButton(onClick = { showMeetupMapDialog = true }) {
+                        Icon(Icons.Outlined.LocationOn, contentDescription = "Pilih Lokasi Meetup", tint = LoopyDarkTeal)
+                    }
+
                     OutlinedTextField(
                         value = replyText,
                         onValueChange = { replyText = it },

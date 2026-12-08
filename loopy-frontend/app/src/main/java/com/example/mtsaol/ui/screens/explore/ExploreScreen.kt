@@ -77,15 +77,12 @@ fun ExploreScreen(
     var showSortDialog by remember { mutableStateOf(false) }
 
     val categories = listOf("All", "Camera", "Electronics", "Outdoor", "Audio & Visual", "Home & Living")
-    val subcategories = when (selectedCategory) {
-        "Camera" -> listOf("All", "Mirrorless", "DSLR", "Action Cam")
-        "Electronics" -> listOf("All", "Laptop", "Tablet", "Console")
-        "Outdoor" -> listOf("All", "Tent", "Backpack", "Camping")
-        else -> listOf("All", "Popular", "Best Rated")
-    }
+    val subcategories = listOf("All", "RENTAL", "SALE", "BOTH")
+
+    var selectedListingType by remember { mutableStateOf("ALL") }
 
     val filteredItems = remember(
-        items, query, selectedCategory, selectedSubcategory, maxPrice, onlyAvailable, sortOption
+        items, query, selectedCategory, selectedSubcategory, selectedListingType, maxPrice, onlyAvailable, sortOption
     ) {
         val q = query.trim().lowercase()
         val list = items.filter { item ->
@@ -94,17 +91,34 @@ fun ExploreScreen(
                     item.category.lowercase().contains(q) ||
                     item.location.lowercase().contains(q)
             val matchCat = selectedCategory == "All" || item.category.equals(selectedCategory, ignoreCase = true)
-            val matchSub = selectedSubcategory == "All" || selectedSubcategory in listOf("Popular", "Best Rated") ||
-                    item.title.lowercase().contains(selectedSubcategory.lowercase()) ||
-                    item.description.lowercase().contains(selectedSubcategory.lowercase())
+            val matchSub = when (selectedSubcategory) {
+                "RENTAL" -> item.transactionType == "RENT"
+                "SALE" -> item.transactionType == "SALE"
+                "BOTH" -> item.transactionType == "BOTH"
+                else -> true
+            }
+            val matchType = when (selectedListingType) {
+                "SALE" -> item.transactionType == "SALE" || item.transactionType == "BOTH"
+                "RENT" -> item.transactionType == "RENT" || item.transactionType == "BOTH"
+                "BOTH" -> item.transactionType == "BOTH"
+                else -> true
+            }
             val matchPrice = maxPrice == null || item.effectivePrice() <= maxPrice!!
             val matchStock = !onlyAvailable || item.stock > 0
-            matchQuery && matchCat && matchSub && matchPrice && matchStock
+            matchQuery && matchCat && matchSub && matchType && matchPrice && matchStock
+        }
+        val subSorted = when (selectedSubcategory) {
+            "Popular" -> list.sortedByDescending { viewModel.appRepository.getAverageRating(it.id).second }
+            "Best Rated" -> list.sortedWith(
+                compareByDescending<com.example.mtsaol.data.RentalItem> { viewModel.appRepository.getAverageRating(it.id).first }
+                    .thenByDescending { viewModel.appRepository.getAverageRating(it.id).second }
+            )
+            else -> list
         }
         when (sortOption) {
-            "Harga Terendah" -> list.sortedBy { it.effectivePrice() }
-            "Harga Tertinggi" -> list.sortedByDescending { it.effectivePrice() }
-            else -> list
+            "Harga Terendah" -> subSorted.sortedBy { it.effectivePrice() }
+            "Harga Tertinggi" -> subSorted.sortedByDescending { it.effectivePrice() }
+            else -> subSorted
         }
     }
 

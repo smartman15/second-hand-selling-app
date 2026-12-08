@@ -42,6 +42,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -88,6 +91,9 @@ fun HomeScreen(
 ) {
     val currentUser by viewModel.currentUser.collectAsState()
     val items by viewModel.items.collectAsState()
+    val backendCategories by viewModel.categories.collectAsState()
+    val isLoadingItems by viewModel.isLoadingItems.collectAsState()
+    val itemsError by viewModel.itemsError.collectAsState()
     val favoriteIds by viewModel.favoriteIds.collectAsState()
     val notifications by viewModel.notifications.collectAsState()
 
@@ -100,18 +106,31 @@ fun HomeScreen(
     }
     val unreadCount = userNotifications.count { !it.isRead }
 
-    val categories = remember {
-        listOf(
-            HomeCategoryItem("Electronics", "Electronics", Icons.Outlined.Build),
-            HomeCategoryItem("Camera", "Camera", Icons.Outlined.AccountBox),
-            HomeCategoryItem("Outdoor", "Outdoor", Icons.Outlined.Place),
-            HomeCategoryItem("Audio", "Audio & Visual", Icons.Outlined.PlayArrow),
-            HomeCategoryItem("Home", "Home & Living", Icons.Outlined.Home)
-        )
+    val categories = remember(backendCategories) {
+        if (backendCategories.isNotEmpty()) {
+            backendCategories.map { cat ->
+                val icon = when {
+                    cat.categoryName.contains("Camera", ignoreCase = true) -> Icons.Outlined.AccountBox
+                    cat.categoryName.contains("Outdoor", ignoreCase = true) -> Icons.Outlined.Place
+                    cat.categoryName.contains("Audio", ignoreCase = true) -> Icons.Outlined.PlayArrow
+                    cat.categoryName.contains("Home", ignoreCase = true) -> Icons.Outlined.Home
+                    else -> Icons.Outlined.Build
+                }
+                HomeCategoryItem(cat.categoryName, cat.categoryName, icon)
+            }
+        } else {
+            listOf(
+                HomeCategoryItem("Electronics", "Electronics", Icons.Outlined.Build),
+                HomeCategoryItem("Camera", "Camera", Icons.Outlined.AccountBox),
+                HomeCategoryItem("Outdoor", "Outdoor", Icons.Outlined.Place),
+                HomeCategoryItem("Audio", "Audio & Visual", Icons.Outlined.PlayArrow),
+                HomeCategoryItem("Home", "Home & Living", Icons.Outlined.Home)
+            )
+        }
     }
 
-    val recommendedItems = remember(items) {
-        items.distinctBy { it.id }.take(6)
+    val recommendedItems = remember(items, currentUser) {
+        items.filter { it.ownerId != currentUser?.id }.distinctBy { it.id }
     }
 
     val firstName = currentUser?.fullName?.trim()?.split(" ")?.firstOrNull().orEmpty().ifEmpty { "Rina" }
@@ -262,7 +281,7 @@ fun HomeScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp)
-                    .clickable { bannerIndex = (bannerIndex + 1) % 3 }
+                    .clickable { bannerIndex = (bannerIndex + 1) % 2 }
             ) {
                 Box(
                     modifier = Modifier
@@ -278,10 +297,10 @@ fun HomeScreen(
                             Text(
                                 text = buildAnnotatedString {
                                     withStyle(SpanStyle(color = Color.White)) {
-                                        append(if (bannerIndex == 0) "Butuh Sesuatu?\n" else "Punya Barang Nganggur?\n")
+                                        append(if (bannerIndex == 0) "Temukan Barang Impian?\n" else "Butuh Barang Sementara?\n")
                                     }
                                     withStyle(SpanStyle(color = LoopyAmber)) {
-                                        append(if (bannerIndex == 0) "Sewa aja." else "Loopy aja.")
+                                        append(if (bannerIndex == 0) "Beli aja." else "Sewa aja.")
                                     }
                                 },
                                 fontSize = 19.sp,
@@ -290,7 +309,11 @@ fun HomeScreen(
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "Sewa perlengkapan kamera, elektronik, dan outdoor berkualitas di sekitarmu.",
+                                text = if (bannerIndex == 0) {
+                                    "Temukan dan beli barang yang kamu butuhkan dengan mudah di Loopy."
+                                } else {
+                                    "Sewa perlengkapan kamera, elektronik, dan outdoor berkualitas di sekitarmu."
+                                },
                                 fontSize = 11.sp,
                                 color = Color(0xFFD5E2DD),
                                 lineHeight = 15.sp
@@ -305,8 +328,9 @@ fun HomeScreen(
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(LoopyTealMedium.copy(alpha = 0.45f))
                         ) {
+                            val bannerImage = if (bannerIndex == 0) "img_macbook" else "img_camera"
                             RentalItemImage(
-                                imageResName = "img_camera",
+                                imageResName = bannerImage,
                                 imagePath = "",
                                 contentDescription = "Banner Item",
                                 modifier = Modifier.fillMaxSize()
@@ -321,7 +345,7 @@ fun HomeScreen(
                             .padding(top = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        repeat(3) { dot ->
+                        repeat(2) { dot ->
                             Box(
                                 modifier = Modifier
                                     .size(if (dot == bannerIndex) 6.dp else 5.dp)
@@ -458,29 +482,82 @@ fun HomeScreen(
             }
         }
 
-        val rows = recommendedItems.chunked(2)
-        items(rows.size) { rowIdx ->
-            val pair = rows[rowIdx]
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                pair.forEach { item ->
-                    val (avgRating, count) = viewModel.appRepository.getAverageRating(item.id)
-                    FigmaProductCard(
-                        item = item,
-                        isFavorite = favoriteIds.contains(item.id),
-                        avgRating = avgRating,
-                        reviewCount = count,
-                        onToggleFavorite = { viewModel.toggleFavorite(item.id) },
-                        onClick = { onSelectItem(item.id) },
-                        modifier = Modifier.weight(1f)
+        if (isLoadingItems && recommendedItems.isEmpty()) {
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 32.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(color = LoopyDarkTeal)
+                }
+            }
+        } else if (itemsError != null && recommendedItems.isEmpty()) {
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = itemsError ?: "Gagal memuat rekomendasi barang.",
+                        color = LoopyTextMuted,
+                        fontSize = 13.sp
+                    )
+                    Button(
+                        onClick = {
+                            viewModel.fetchCategories()
+                            viewModel.fetchItems()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = LoopyDarkTeal)
+                    ) {
+                        Text("Coba Lagi", color = Color.White)
+                    }
+                }
+            }
+        } else if (!isLoadingItems && recommendedItems.isEmpty()) {
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 28.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Belum ada barang tersedia.",
+                        color = LoopyTextMuted,
+                        fontSize = 13.sp
                     )
                 }
-                if (pair.size == 1) {
-                    Spacer(modifier = Modifier.weight(1f))
+            }
+        } else {
+            val rows = recommendedItems.chunked(2)
+            items(rows.size) { rowIdx ->
+                val pair = rows[rowIdx]
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    pair.forEach { item ->
+                        val (avgRating, count) = viewModel.appRepository.getAverageRating(item.id)
+                        FigmaProductCard(
+                            item = item,
+                            isFavorite = favoriteIds.contains(item.id),
+                            avgRating = avgRating,
+                            reviewCount = count,
+                            onToggleFavorite = { viewModel.toggleFavorite(item.id) },
+                            onClick = { onSelectItem(item.id) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (pair.size == 1) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
                 }
             }
         }
@@ -581,6 +658,22 @@ fun FigmaProductCard(
             )
 
             Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = LoopyDarkTeal.copy(alpha = 0.9f),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(8.dp)
+            ) {
+                Text(
+                    text = item.transactionType,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
+
+            Surface(
                 shape = CircleShape,
                 color = Color.White.copy(alpha = 0.85f),
                 modifier = Modifier
@@ -658,20 +751,82 @@ fun FigmaProductCard(
 
         Spacer(modifier = Modifier.height(4.dp))
 
-        // Harga persis Figma: "Rp 120.000 /hari"
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(
-                text = AppRepository.formatRupiah(item.effectivePrice()),
-                fontSize = 14.sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = LoopyTextDark
-            )
-            Text(
-                text = item.defaultRentUnit.suffix,
-                fontSize = 11.sp,
-                color = LoopyTextMuted,
-                modifier = Modifier.padding(start = 2.dp, bottom = 1.dp)
-            )
+        when (item.transactionType.uppercase()) {
+            "SALE" -> {
+                val salePrice = item.sellingPrice
+                Text(
+                    text = if (salePrice != null && salePrice > 0L) {
+                        AppRepository.formatRupiah(salePrice)
+                    } else {
+                        "Harga tidak tersedia"
+                    },
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = LoopyTextDark
+                )
+            }
+            "BOTH" -> {
+                val rentPrice = item.effectivePrice()
+                val salePrice = item.sellingPrice
+                Column {
+                    if (rentPrice > 0L) {
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Text(
+                                text = AppRepository.formatRupiah(rentPrice),
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = LoopyTextDark
+                            )
+                            Text(
+                                text = item.defaultRentUnit.suffix,
+                                fontSize = 11.sp,
+                                color = LoopyTextMuted,
+                                modifier = Modifier.padding(start = 2.dp, bottom = 1.dp)
+                            )
+                        }
+                    }
+                    if (salePrice != null && salePrice > 0L) {
+                        Text(
+                            text = "Beli ${AppRepository.formatRupiah(salePrice)}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = LoopyTealMedium
+                        )
+                    }
+                    if (rentPrice <= 0L && (salePrice == null || salePrice <= 0L)) {
+                        Text(
+                            text = "Harga tidak tersedia",
+                            fontSize = 12.sp,
+                            color = LoopyTextMuted
+                        )
+                    }
+                }
+            }
+            else -> {
+                val rentPrice = item.effectivePrice()
+                if (rentPrice > 0L) {
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text(
+                            text = AppRepository.formatRupiah(rentPrice),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = LoopyTextDark
+                        )
+                        Text(
+                            text = item.defaultRentUnit.suffix,
+                            fontSize = 11.sp,
+                            color = LoopyTextMuted,
+                            modifier = Modifier.padding(start = 2.dp, bottom = 1.dp)
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "Harga tidak tersedia",
+                        fontSize = 12.sp,
+                        color = LoopyTextMuted
+                    )
+                }
+            }
         }
     }
 }

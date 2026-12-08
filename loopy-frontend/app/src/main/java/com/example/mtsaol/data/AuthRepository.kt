@@ -3,6 +3,11 @@ package com.example.mtsaol.data
 import android.content.Context
 import android.util.Base64
 import android.util.Patterns
+import com.example.mtsaol.data.remote.LoginRequest
+import com.example.mtsaol.data.remote.NetworkModule
+import com.example.mtsaol.data.remote.NetworkResult
+import com.example.mtsaol.data.remote.RegisterRequest
+import com.example.mtsaol.data.remote.safeApiCall
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -19,6 +24,8 @@ sealed class AuthResult {
 class AuthRepository private constructor(context: Context) {
 
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val tokenManager = NetworkModule.getTokenManager(context.applicationContext)
+    private val apiService = NetworkModule.apiService
 
     private val _currentUser = MutableStateFlow<UserAccount?>(null)
     val currentUser: StateFlow<UserAccount?> = _currentUser.asStateFlow()
@@ -121,6 +128,135 @@ class AuthRepository private constructor(context: Context) {
         prefs.edit().putString(KEY_ACTIVE_USER_ID, user.id).apply()
         _currentUser.value = user
         return AuthResult.Success(user, "Login berhasil. Selamat datang kembali, ${user.fullName}!")
+    }
+
+    suspend fun registerRemote(
+        fullName: String,
+        email: String,
+        password: String,
+        confirmPassword: String,
+        username: String? = null,
+        dateOfBirth: String? = null
+    ): AuthResult {
+        val cleanName = fullName.trim()
+        val cleanEmail = email.trim().lowercase()
+
+        if (cleanName.isEmpty()) return AuthResult.Error("Nama lengkap wajib diisi.")
+        if (cleanName.length < 2) return AuthResult.Error("Nama lengkap minimal 2 karakter.")
+        if (cleanEmail.isEmpty()) return AuthResult.Error("Alamat email wajib diisi.")
+        if (!Patterns.EMAIL_ADDRESS.matcher(cleanEmail).matches()) {
+            return AuthResult.Error("Format alamat email tidak valid.")
+        }
+        if (password.length < 8) {
+            return AuthResult.Error("Password minimal 8 karakter.")
+        }
+        if (!password.any { it.isUpperCase() } || !password.any { it.isLowerCase() } || !password.any { it.isDigit() }) {
+            return AuthResult.Error("Password harus mengandung huruf besar, huruf kecil, dan angka.")
+        }
+        if (confirmPassword != password) {
+            return AuthResult.Error("Konfirmasi password tidak cocok dengan password.")
+        }
+
+        val derivedUsername = (username?.trim()?.takeIf { it.isNotEmpty() } ?: deriveUsernameFromEmail(cleanEmail))
+        val request = RegisterRequest(
+            username = derivedUsername,
+            email = cleanEmail,
+            password = password,
+            name = cleanName,
+            dateOfBirth = dateOfBirth
+        )
+
+        return when (val result = safeApiCall { apiService.register(request) }) {
+            is NetworkResult.Success -> {
+                val userAccount = result.data.user.toUserAccount()
+                // Tidak langsung login; pengguna diarahkan ke Sign In sesuai alur UI
+                AuthResult.Success(userAccount, "Registrasi berhasil! Silakan Sign In menggunakan akun Anda.")
+            }
+            is NetworkResult.Error -> AuthResult.Error(parseBackendError(result))
+        }
+    }
+
+    suspend fun loginRemote(identifier: String, password: String): AuthResult {
+        val cleanIdentifier = identifier.trim()
+        if (cleanIdentifier.isEmpty()) return AuthResult.Error("Email atau username wajib diisi.")
+        if (password.isEmpty()) return AuthResult.Error("Password wajib diisi.")
+
+        val request = LoginRequest(identifier = cleanIdentifier, password = password)
+        return when (val result = safeApiCall { apiService.login(request) }) {
+            is NetworkResult.Success -> {
+                tokenManager.saveTokens(result.data.accessToken, result.data.refreshToken)
+                val userAccount = result.data.user.toUserAccount()
+                prefs.edit().putString(KEY_ACTIVE_USER_ID, userAccount.id).apply()
+                _currentUser.value = userAccount
+                AuthResult.Success(userAccount, "Login berhasil. Selamat datang kembali, ${userAccount.fullName}!")
+            }
+            is NetworkResult.Error -> AuthResult.Error(parseBackendError(result))
+        }
+    }
+
+    suspend fun fetchCurrentUser(): AuthResult {
+        if (!tokenManager.hasTokens()) {
+            return AuthResult.Error("Sesi login tidak ditemukan.")
+        }
+        return when (val result = safeApiCall { apiService.getMe() }) {
+            is NetworkResult.Success -> {
+                val userAccount = result.data.toUserAccount()
+                prefs.edit().putString(KEY_ACTIVE_USER_ID, userAccount.id).apply()
+                _currentUser.value = userAccount
+                AuthResult.Success(userAccount, "Sesi berhasil dipulihkan.")
+            }
+            is NetworkResult.Error -> {
+                if (result.code == 401) {
+                    tokenManager.clearTokens()
+                    prefs.edit().remove(KEY_ACTIVE_USER_ID).apply()
+                    _currentUser.value = null
+                }
+                AuthResult.Error(parseBackendError(result))
+            }
+        }
+    }
+
+    suspend fun logoutRemote() {
+        if (tokenManager.hasTokens()) {
+            safeApiCall { apiService.logout() }
+        }
+        tokenManager.clearTokens()
+        prefs.edit().remove(KEY_ACTIVE_USER_ID).apply()
+        _currentUser.value = null
+    }
+
+    fun hasActiveToken(): Boolean = tokenManager.hasTokens()
+
+    private fun deriveUsernameFromEmail(email: String): String {
+        val localPart = email.substringBefore("@")
+            .replace(Regex("[^a-zA-Z0-9_]"), "_")
+            .trim('_')
+        val base = if (localPart.length >= 3) localPart else "user_${localPart.ifEmpty { "loopy" }}"
+        return base.take(30)
+    }
+
+    private fun parseBackendError(error: NetworkResult.Error): String {
+        val rawBody = error.errorBody
+        if (!rawBody.isNullOrBlank()) {
+            try {
+                val json = JSONObject(rawBody)
+                val msg = json.opt("message")
+                if (msg is JSONArray && msg.length() > 0) {
+                    return (0 until msg.length()).joinToString("\n") { msg.getString(it) }
+                }
+                if (msg is String && msg.isNotBlank()) {
+                    return msg
+                }
+            } catch (_: Exception) {
+                // Fallback ke pesan default di bawah
+            }
+        }
+        return when (error.code) {
+            401 -> "Email/username atau password salah, atau sesi telah berakhir."
+            409 -> "Email atau username sudah terdaftar."
+            400 -> "Data yang dimasukkan tidak valid."
+            else -> error.message
+        }
     }
 
     fun updateProfile(
