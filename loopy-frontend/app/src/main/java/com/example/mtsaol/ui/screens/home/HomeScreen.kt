@@ -23,7 +23,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.AccountBox
 import androidx.compose.material.icons.outlined.Build
@@ -95,16 +94,9 @@ fun HomeScreen(
     val isLoadingItems by viewModel.isLoadingItems.collectAsState()
     val itemsError by viewModel.itemsError.collectAsState()
     val favoriteIds by viewModel.favoriteIds.collectAsState()
-    val notifications by viewModel.notifications.collectAsState()
 
-    var showNotificationsDialog by remember { mutableStateOf(false) }
     var showFavoritesDialog by remember { mutableStateOf(false) }
     var bannerIndex by remember { mutableIntStateOf(0) }
-
-    val userNotifications = remember(notifications, currentUser) {
-        notifications.filter { it.userId == currentUser?.id }
-    }
-    val unreadCount = userNotifications.count { !it.isRead }
 
     val categories = remember(backendCategories) {
         if (backendCategories.isNotEmpty()) {
@@ -179,50 +171,19 @@ fun HomeScreen(
                         }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Surface(
-                            shape = CircleShape,
-                            color = Color.White,
-                            shadowElevation = 3.dp,
-                            modifier = Modifier.size(44.dp)
-                        ) {
-                            IconButton(onClick = { showFavoritesDialog = true }) {
-                                Icon(
-                                    imageVector = if (favoriteIds.isNotEmpty()) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                                    contentDescription = "Favorites",
-                                    tint = if (favoriteIds.isNotEmpty()) LoopyRedText else LoopyDarkTeal,
-                                    modifier = Modifier.size(21.dp)
-                                )
-                            }
-                        }
-
-                        Surface(
-                            shape = CircleShape,
-                            color = Color.White,
-                            shadowElevation = 3.dp,
-                            modifier = Modifier.size(44.dp)
-                        ) {
-                            IconButton(
-                                onClick = {
-                                    currentUser?.id?.let { viewModel.appRepository.markAllNotificationsRead(it) }
-                                    showNotificationsDialog = true
-                                }
-                            ) {
-                                BadgedBox(
-                                    badge = {
-                                        if (unreadCount > 0) {
-                                            Badge { Text(unreadCount.toString()) }
-                                        }
-                                    }
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Notifications,
-                                        contentDescription = "Notifications",
-                                        tint = LoopyDarkTeal,
-                                        modifier = Modifier.size(21.dp)
-                                    )
-                                }
-                            }
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.White,
+                        shadowElevation = 3.dp,
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        IconButton(onClick = { showFavoritesDialog = true }) {
+                            Icon(
+                                imageVector = if (favoriteIds.isNotEmpty()) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                contentDescription = "Favorites",
+                                tint = if (favoriteIds.isNotEmpty()) LoopyRedText else LoopyDarkTeal,
+                                modifier = Modifier.size(21.dp)
+                            )
                         }
                     }
                 }
@@ -561,32 +522,6 @@ fun HomeScreen(
                 }
             }
         }
-    }
-
-    if (showNotificationsDialog) {
-        AlertDialog(
-            onDismissRequest = { showNotificationsDialog = false },
-            title = { Text("Notifications", fontWeight = FontWeight.Bold, color = LoopyTextDark) },
-            text = {
-                if (userNotifications.isEmpty()) {
-                    Text("Belum ada notifikasi baru.", color = LoopyTextBody)
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        userNotifications.take(6).forEach { notif ->
-                            Column {
-                                Text(notif.title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = LoopyTextDark)
-                                Text(notif.message, fontSize = 12.sp, color = LoopyTextBody)
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showNotificationsDialog = false }) {
-                    Text("Tutup", color = LoopyDarkTeal, fontWeight = FontWeight.Bold)
-                }
-            }
-        )
     }
 
     if (showFavoritesDialog) {
