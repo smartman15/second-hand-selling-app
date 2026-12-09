@@ -34,7 +34,7 @@ android {
         }
         create("device") {
             dimension = "target"
-            buildConfigField("String", "API_BASE_URL", "\"http://192.168.1.8:3000/api/v1/\"")
+            buildConfigField("String", "API_BASE_URL", "\"http://127.0.0.1:3000/api/v1/\"")
         }
     }
 

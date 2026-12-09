@@ -174,6 +174,13 @@ class AppRepository private constructor(private val context: Context) {
         }
     }
 
+    suspend fun fetchItemById(itemId: String): NetworkResult<RentalItem> {
+        return when (val result = safeApiCall { apiService.getItemById(itemId) }) {
+            is NetworkResult.Success -> NetworkResult.Success(result.data.toRentalItem())
+            is NetworkResult.Error -> result
+        }
+    }
+
     suspend fun fetchMyItems(): NetworkResult<List<RentalItem>> {
         _isLoadingItems.value = true
         _itemsError.value = null

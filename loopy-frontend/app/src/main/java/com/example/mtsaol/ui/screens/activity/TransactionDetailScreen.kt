@@ -63,7 +63,9 @@ fun TransactionDetailScreen(
     txId: String,
     viewModel: MainViewModel,
     onBack: () -> Unit,
-    onPayNow: (orderId: String?, rentalId: String?, amount: Double) -> Unit
+    onPayNow: (orderId: String?, rentalId: String?, amount: Double) -> Unit,
+    onOpenItem: (String) -> Unit = {},
+    onOpenReviews: (String) -> Unit = {}
 ) {
     val currentUser by viewModel.currentUser.collectAsState()
     val myOrders by viewModel.myOrders.collectAsState()
@@ -172,6 +174,29 @@ fun TransactionDetailScreen(
                     }
                 }
 
+                if (order.itemId.isNotBlank()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { onOpenItem(order.itemId) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Lihat Item", color = LoopyDarkTeal, fontWeight = FontWeight.SemiBold)
+                        }
+                        if (isBuyer && order.orderStatus in setOf("ACTIVE", "COMPLETED")) {
+                            Button(
+                                onClick = { onOpenReviews(order.itemId) },
+                                colors = ButtonDefaults.buttonColors(containerColor = LoopyDarkTeal),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Tulis Ulasan", color = Color.White, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+
                 if (isBuyer && order.orderStatus == "PENDING_PAYMENT") {
                     Button(
                         onClick = { onPayNow(order.orderId, null, order.totalPayment) },
@@ -204,7 +229,7 @@ fun TransactionDetailScreen(
                     }
                 }
 
-                if (isBuyer && order.orderStatus in listOf("PENDING_PAYMENT", "PENDING_VERIFICATION", "PAID", "PROCESSING")) {
+                if (isBuyer && order.orderStatus in listOf("PENDING_PAYMENT", "PENDING_VERIFICATION", "PAID", "PROCESSING", "ACTIVE")) {
                     OutlinedButton(
                         onClick = { showCancelDialog = true },
                         modifier = Modifier.fillMaxWidth()
@@ -232,6 +257,29 @@ fun TransactionDetailScreen(
                         Text("Status: ${rental.rentalStatus}", fontWeight = FontWeight.Bold, color = LoopyDarkTeal)
                         Text("Periode: ${rental.startDate.take(10)} s/d ${rental.endDate.take(10)}", fontSize = 13.sp, color = LoopyTextDark)
                         Text("Total: ${AppRepository.formatRupiah(rental.totalPayment.toLong())}", fontWeight = FontWeight.ExtraBold, color = LoopyTextDark)
+                    }
+                }
+
+                if (rental.itemId.isNotBlank()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { onOpenItem(rental.itemId) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Lihat Item", color = LoopyDarkTeal, fontWeight = FontWeight.SemiBold)
+                        }
+                        if (isRenter && rental.rentalStatus in setOf("ACTIVE", "COMPLETED")) {
+                            Button(
+                                onClick = { onOpenReviews(rental.itemId) },
+                                colors = ButtonDefaults.buttonColors(containerColor = LoopyDarkTeal),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Tulis Ulasan", color = Color.White, fontWeight = FontWeight.Bold)
+                            }
+                        }
                     }
                 }
 
@@ -487,7 +535,7 @@ fun TransactionDetailScreen(
                                     showPayPenaltyDialog = false
                                     penaltyProofFilePath = null
                                     penaltyProofFileName = null
-                                    feedbackMessage = "Bukti pembayaran denda berhasil dikirim dan menunggu verifikasi Admin."
+                                    feedbackMessage = "Pembayaran denda berhasil dikirim dan terverifikasi otomatis."
                                     viewModel.fetchRentalPenalty(rental.rentalId) { refreshRes ->
                                         if (refreshRes is NetworkResult.Success) {
                                             penaltySummary = refreshRes.data
@@ -537,7 +585,7 @@ fun TransactionDetailScreen(
                         reason = cancelReason.trim()
                     ) { res ->
                         feedbackMessage = if (res is NetworkResult.Success) {
-                            "Pengajuan pembatalan terkirim (menunggu keputusan Admin)."
+                            "Pengajuan pembatalan berhasil diproses."
                         } else {
                             (res as NetworkResult.Error).message
                         }

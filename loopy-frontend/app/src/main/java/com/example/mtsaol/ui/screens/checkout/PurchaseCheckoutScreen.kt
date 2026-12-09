@@ -115,7 +115,7 @@ fun PurchaseCheckoutScreen(
             OutlinedTextField(
                 value = address,
                 onValueChange = { address = it },
-                label = { Text("Alamat / Catatan Pengambilan (min. 5 karakter)") },
+                label = { Text("Catatan Pengambilan (min. 5 karakter)") },
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp)
             )
@@ -128,7 +128,7 @@ fun PurchaseCheckoutScreen(
                 onClick = {
                     if (isSubmitting) return@Button
                     if (address.trim().length < 5) {
-                        errorMessage = "Masukkan alamat atau catatan minimal 5 karakter."
+                        errorMessage = "Masukkan catatan pengambilan minimal 5 karakter."
                         return@Button
                     }
                     isSubmitting = true
@@ -137,7 +137,13 @@ fun PurchaseCheckoutScreen(
                         isSubmitting = false
                         when (res) {
                             is NetworkResult.Success -> onOrderCreated(res.data.orderId, res.data.totalPayment)
-                            is NetworkResult.Error -> errorMessage = res.message
+                            is NetworkResult.Error -> {
+                                errorMessage = if (res.code == 409) {
+                                    "Item ini sedang dipesan/tidak tersedia. Jika Anda sudah membuat pesanan sebelumnya, buka tab Orders untuk membayar atau membatalkannya."
+                                } else {
+                                    res.message
+                                }
+                            }
                         }
                     }
                 },

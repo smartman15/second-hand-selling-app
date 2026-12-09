@@ -99,13 +99,17 @@ fun RatingReviewScreen(
     var isSubmitting by remember { mutableStateOf(false) }
     var submitError by remember { mutableStateOf<String?>(null) }
 
-    val completedOrder = remember(myOrders, itemId) {
-        myOrders.firstOrNull { order -> order.itemId == itemId && order.orderStatus == "COMPLETED" }
+    val reviewableOrder = remember(myOrders, itemId) {
+        myOrders.firstOrNull { order ->
+            order.itemId == itemId && order.orderStatus in setOf("ACTIVE", "COMPLETED")
+        }
     }
-    val completedRental = remember(myRentals, itemId) {
-        myRentals.firstOrNull { rental -> rental.itemId == itemId && rental.rentalStatus == "COMPLETED" }
+    val reviewableRental = remember(myRentals, itemId) {
+        myRentals.firstOrNull { rental ->
+            rental.itemId == itemId && rental.rentalStatus in setOf("ACTIVE", "COMPLETED")
+        }
     }
-    val canSubmitReview = completedOrder != null || completedRental != null
+    val canSubmitReview = reviewableOrder != null || reviewableRental != null
 
     fun loadReviews() {
         if (itemId.isBlank()) return
@@ -557,7 +561,7 @@ fun RatingReviewScreen(
                     }
                     if (!canSubmitReview) {
                         Text(
-                            text = "Hanya transaksi dengan status COMPLETED yang dapat diberi ulasan.",
+                            text = "Hanya transaksi dengan status ACTIVE atau COMPLETED yang dapat diberi ulasan.",
                             fontSize = 12.sp,
                             color = LoopyRedText
                         )
@@ -587,8 +591,8 @@ fun RatingReviewScreen(
                         isSubmitting = true
                         submitError = null
                         viewModel.submitReviewRemote(
-                            orderId = completedOrder?.orderId,
-                            rentalId = if (completedOrder == null) completedRental?.rentalId else null,
+                            orderId = reviewableOrder?.orderId,
+                            rentalId = if (reviewableOrder == null) reviewableRental?.rentalId else null,
                             rating = ratingInput,
                             reviewDesc = commentInput.trim().ifBlank { null }
                         ) { res ->
@@ -606,7 +610,11 @@ fun RatingReviewScreen(
                         }
                     }
                 ) {
-                    Text(if (isSubmitting) "Mengirim..." else "Kirim", fontWeight = FontWeight.Bold, color = LoopyDarkTeal)
+                    Text(
+                        text = if (isSubmitting) "Mengirim..." else "Kirim",
+                        fontWeight = FontWeight.Bold,
+                        color = if (canSubmitReview && !isSubmitting) LoopyDarkTeal else LoopyTextMuted
+                    )
                 }
             },
             dismissButton = {

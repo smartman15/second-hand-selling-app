@@ -9,6 +9,8 @@ import {
   CancellationRequestStatus,
   ItemStatus,
   OrderStatus,
+  PaymentStatus,
+  RefundStatus,
   RentalStatus,
 } from '../common/enums/domain.enum.js';
 import { Role } from '../common/enums/role.enum.js';
@@ -30,6 +32,7 @@ const CANCELLABLE_PAID_STATUSES: string[] = [
   OrderStatus.PENDING_VERIFICATION,
   OrderStatus.PAID,
   OrderStatus.PROCESSING,
+  OrderStatus.ACTIVE,
 ];
 
 @Injectable()
@@ -85,41 +88,71 @@ export class CancellationsService {
           );
         }
 
-        const requestStatus = isUnpaid
-          ? CancellationRequestStatus.APPROVED
-          : CancellationRequestStatus.PENDING;
-
         const cancellation = await tx.cancellationRequest.create({
           data: {
             orderId: order.orderId,
             userId,
             cancellationReason: dto.cancellationReason,
-            requestStatus,
+            requestStatus: CancellationRequestStatus.APPROVED,
           },
         });
 
-        if (isUnpaid) {
-          await tx.order.update({
-            where: { orderId: order.orderId },
-            data: { orderStatus: OrderStatus.CANCELLED },
+        let finalOrderStatus = OrderStatus.CANCELLED;
+        if (isPaidPreShip) {
+          const verifiedPayment = await tx.payment.findFirst({
+            where: {
+              orderId: order.orderId,
+              paymentStatus: PaymentStatus.VERIFIED,
+            },
+            orderBy: { createdAt: 'desc' },
           });
-          await tx.item.updateMany({
-            where: { itemId: order.itemId, itemStatus: ItemStatus.RESERVED },
-            data: { itemStatus: ItemStatus.AVAILABLE },
-          });
+          if (verifiedPayment) {
+            const now = new Date();
+            await tx.refund.create({
+              data: {
+                paymentId: verifiedPayment.paymentId,
+                cancellationId: cancellation.cancellationId,
+                refundAmount: verifiedPayment.paymentAmount,
+                refundStatus: RefundStatus.COMPLETED,
+                processedAt: now,
+              },
+            });
+            finalOrderStatus = OrderStatus.REFUNDED;
+            await this.notificationsService.createForUser(
+              {
+                userId: verifiedPayment.userId,
+                title: 'Refund Completed',
+                message: 'Your cancellation was approved and your refund has been completed.',
+                relatedTransactionId: order.orderId,
+              },
+              tx,
+            );
+          }
         }
+
+        await tx.order.update({
+          where: { orderId: order.orderId },
+          data: { orderStatus: finalOrderStatus },
+        });
+        await tx.item.updateMany({
+          where: {
+            itemId: order.itemId,
+            itemStatus: isUnpaid
+              ? ItemStatus.RESERVED
+              : { in: [ItemStatus.RESERVED, ItemStatus.SOLD] },
+          },
+          data: { itemStatus: ItemStatus.AVAILABLE },
+        });
 
         const notifyUserId =
           userId === order.buyerId ? order.ownerId : order.buyerId;
         await this.notificationsService.createForUser(
           {
             userId: notifyUserId,
-            title: isUnpaid
-              ? 'Order Cancelled'
-              : 'Cancellation Request Submitted',
+            title: 'Order Cancelled',
             message: isUnpaid
               ? 'An unpaid order was cancelled and the item is available again.'
-              : 'A cancellation request has been submitted and is awaiting review.',
+              : 'The order was cancelled, refunded, and the item is available again.',
             relatedTransactionId: order.orderId,
           },
           tx,
@@ -162,37 +195,63 @@ export class CancellationsService {
         );
       }
 
-      const requestStatus = isUnpaid
-        ? CancellationRequestStatus.APPROVED
-        : CancellationRequestStatus.PENDING;
-
       const cancellation = await tx.cancellationRequest.create({
         data: {
           rentalId: rental.rentalId,
           userId,
           cancellationReason: dto.cancellationReason,
-          requestStatus,
+          requestStatus: CancellationRequestStatus.APPROVED,
         },
       });
 
-      if (isUnpaid) {
-        await tx.rental.update({
-          where: { rentalId: rental.rentalId },
-          data: { rentalStatus: RentalStatus.CANCELLED },
+      let finalRentalStatus = RentalStatus.CANCELLED;
+      if (isPaidPreShip) {
+        const verifiedPayment = await tx.payment.findFirst({
+          where: {
+            rentalId: rental.rentalId,
+            paymentStatus: PaymentStatus.VERIFIED,
+          },
+          orderBy: { createdAt: 'desc' },
         });
+        if (verifiedPayment) {
+          const now = new Date();
+          await tx.refund.create({
+            data: {
+              paymentId: verifiedPayment.paymentId,
+              cancellationId: cancellation.cancellationId,
+              refundAmount: verifiedPayment.paymentAmount,
+              refundStatus: RefundStatus.COMPLETED,
+              processedAt: now,
+            },
+          });
+          finalRentalStatus = RentalStatus.REFUNDED;
+          await this.notificationsService.createForUser(
+            {
+              userId: verifiedPayment.userId,
+              title: 'Refund Completed',
+              message:
+                'Your rental cancellation was approved and your refund has been completed.',
+              relatedTransactionId: rental.rentalId,
+            },
+            tx,
+          );
+        }
       }
+
+      await tx.rental.update({
+        where: { rentalId: rental.rentalId },
+        data: { rentalStatus: finalRentalStatus },
+      });
 
       const notifyUserId =
         userId === rental.renterId ? rental.ownerId : rental.renterId;
       await this.notificationsService.createForUser(
         {
           userId: notifyUserId,
-          title: isUnpaid
-            ? 'Rental Cancelled'
-            : 'Rental Cancellation Requested',
+          title: 'Rental Cancelled',
           message: isUnpaid
             ? 'An unpaid rental booking was cancelled.'
-            : 'A rental cancellation request has been submitted and is awaiting review.',
+            : 'The rental booking was cancelled and refunded.',
           relatedTransactionId: rental.rentalId,
         },
         tx,

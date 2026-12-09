@@ -211,7 +211,7 @@ fun MyActivityScreen(
                             if (cancel.createdAt.isNotBlank()) {
                                 Text("Tanggal: ${cancel.createdAt.take(10)}", fontSize = 11.sp, color = LoopyTextMuted)
                             }
-                            Text("Status: ${cancel.requestStatus} (Keputusan oleh Admin)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = LoopyDarkTeal)
+                            Text("Status: ${cancel.requestStatus}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = LoopyDarkTeal)
                         }
                     }
                 }

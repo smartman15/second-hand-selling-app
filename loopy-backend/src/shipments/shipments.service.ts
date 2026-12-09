@@ -22,7 +22,11 @@ import { CreateShipmentDto } from './dto/create-shipment.dto.js';
 import { ShipmentResponseDto } from './dto/shipment-response.dto.js';
 
 const LATE_PENALTY_PERCENTAGE = 5;
-const SHIPPABLE_STATUSES: string[] = [OrderStatus.PAID, OrderStatus.PROCESSING];
+const SHIPPABLE_STATUSES: string[] = [
+  OrderStatus.PAID,
+  OrderStatus.PROCESSING,
+  OrderStatus.ACTIVE,
+];
 
 @Injectable()
 export class ShipmentsService {

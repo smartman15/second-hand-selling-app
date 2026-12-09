@@ -83,6 +83,7 @@ import com.example.mtsaol.ui.theme.LoopyTealMedium
 import com.example.mtsaol.ui.theme.LoopyTextBody
 import com.example.mtsaol.ui.theme.LoopyTextDark
 import com.example.mtsaol.ui.theme.LoopyTextMuted
+import com.example.mtsaol.data.remote.NetworkResult
 import com.example.mtsaol.ui.viewmodel.ActiveMode
 import com.example.mtsaol.ui.viewmodel.MainViewModel
 import java.util.Locale
@@ -105,7 +106,23 @@ fun ItemDetailScreen(
     var showPickupMap by remember { mutableStateOf(false) }
     var showDemoChat by remember { mutableStateOf(false) }
 
-    val item = remember(items, itemId) { items.find { it.id == itemId } }
+    val cachedItem = remember(items, itemId) { items.find { it.id == itemId } }
+    var fetchedItem by remember(itemId) { mutableStateOf<com.example.mtsaol.data.RentalItem?>(null) }
+    var isFetchingItem by remember(itemId) { mutableStateOf(false) }
+
+    LaunchedEffect(itemId, cachedItem) {
+        if (cachedItem == null && fetchedItem == null && itemId.isNotBlank()) {
+            isFetchingItem = true
+            viewModel.fetchItemById(itemId) { res ->
+                isFetchingItem = false
+                if (res is NetworkResult.Success) {
+                    fetchedItem = res.data
+                }
+            }
+        }
+    }
+
+    val item = cachedItem ?: fetchedItem
 
     if (showDemoChat && item != null) {
         val thread = remember(item.id, item.ownerId) {
@@ -133,10 +150,17 @@ fun ItemDetailScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Text("Barang Tidak Ditemukan", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = LoopyTextDark)
-            Spacer(modifier = Modifier.height(14.dp))
-            Button(onClick = onBack, colors = ButtonDefaults.buttonColors(containerColor = LoopyDarkTeal)) {
-                Text("Kembali", color = Color.White)
+            Text(
+                text = if (isFetchingItem) "Memuat Detail Barang..." else "Barang Tidak Ditemukan",
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                color = LoopyTextDark
+            )
+            if (!isFetchingItem) {
+                Spacer(modifier = Modifier.height(14.dp))
+                Button(onClick = onBack, colors = ButtonDefaults.buttonColors(containerColor = LoopyDarkTeal)) {
+                    Text("Kembali", color = Color.White)
+                }
             }
         }
         return

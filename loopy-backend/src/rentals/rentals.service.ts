@@ -83,10 +83,10 @@ export class RentalsService {
     if (startDate.getTime() < today.getTime()) {
       throw new BadRequestException('startDate cannot be in the past');
     }
-    const days = calculateDaysBetween(startDate, endDate);
-    if (days <= 0) {
-      throw new BadRequestException('endDate must be after startDate');
+    if (endDate.getTime() < startDate.getTime()) {
+      throw new BadRequestException('endDate cannot be before startDate');
     }
+    const days = Math.max(1, calculateDaysBetween(startDate, endDate));
 
     return { startDate, endDate, days };
   }
@@ -99,13 +99,15 @@ export class RentalsService {
     excludeRentalId?: string,
   ) {
     const now = new Date();
+    const isSameDay = startDate.getTime() === endDate.getTime();
     return client.rental.findMany({
       where: {
         itemId,
         ...(excludeRentalId ? { NOT: { rentalId: excludeRentalId } } : {}),
         rentalStatus: { notIn: NON_BLOCKING_RENTAL_STATUSES },
-        startDate: { lt: endDate },
-        endDate: { gt: startDate },
+        ...(isSameDay
+          ? { startDate: { lte: startDate }, endDate: { gte: startDate } }
+          : { startDate: { lt: endDate }, endDate: { gt: startDate } }),
         NOT: {
           AND: [
             {

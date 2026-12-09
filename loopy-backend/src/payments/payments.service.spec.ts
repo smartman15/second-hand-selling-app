@@ -207,7 +207,7 @@ describe('PaymentsService & PaymentsExpirationService', () => {
 
     expect(txMock.order.update).toHaveBeenCalledWith({
       where: { orderId },
-      data: { orderStatus: OrderStatus.PROCESSING },
+      data: { orderStatus: OrderStatus.ACTIVE },
     });
     expect(txMock.item.update).toHaveBeenCalledWith({
       where: { itemId },

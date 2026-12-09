@@ -226,6 +226,12 @@ fun AppNavHost(
                             amount = amount
                         )
                     )
+                },
+                onOpenItem = { itemId ->
+                    navController.navigate(Screen.ItemDetail.createRoute(itemId))
+                },
+                onOpenReviews = { itemId ->
+                    navController.navigate(Screen.RatingReview.createRoute(itemId))
                 }
             )
         }

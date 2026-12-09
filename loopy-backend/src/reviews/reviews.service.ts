@@ -14,6 +14,16 @@ import {
   ReviewResponseDto,
 } from './dto/review.dto.js';
 
+const REVIEWABLE_ORDER_STATUSES: string[] = [
+  OrderStatus.ACTIVE,
+  OrderStatus.COMPLETED,
+];
+
+const REVIEWABLE_RENTAL_STATUSES: string[] = [
+  RentalStatus.ACTIVE,
+  RentalStatus.COMPLETED,
+];
+
 const REVIEW_USER_INCLUDE = {
   user: {
     select: {
@@ -50,9 +60,9 @@ export class ReviewsService {
           'Only the buyer can review this purchase order',
         );
       }
-      if (order.orderStatus !== OrderStatus.COMPLETED) {
+      if (!REVIEWABLE_ORDER_STATUSES.includes(order.orderStatus)) {
         throw new ConflictException(
-          'Reviews can only be submitted for COMPLETED orders',
+          'Reviews can only be submitted for ACTIVE or COMPLETED orders',
         );
       }
 
@@ -84,9 +94,9 @@ export class ReviewsService {
     if (rental.renterId !== userId) {
       throw new ForbiddenException('Only the renter can review this rental');
     }
-    if (rental.rentalStatus !== RentalStatus.COMPLETED) {
+    if (!REVIEWABLE_RENTAL_STATUSES.includes(rental.rentalStatus)) {
       throw new ConflictException(
-        'Reviews can only be submitted for COMPLETED rentals',
+        'Reviews can only be submitted for ACTIVE or COMPLETED rentals',
       );
     }
 

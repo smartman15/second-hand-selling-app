@@ -18,6 +18,7 @@ import {
 import { Role } from '../common/enums/role.enum.js';
 import type { AuthenticatedUser } from '../common/interfaces/authenticated-user.interface.js';
 import { roundCurrency, toNumber } from '../common/utils/decimal.util.js';
+import type { Prisma } from '../generated/prisma/client.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import {
@@ -252,21 +253,21 @@ export class PaymentsService {
           dto.paymentAmount,
         );
 
-        await tx.order.update({
-          where: { orderId: order.orderId },
-          data: { orderStatus: OrderStatus.PENDING_VERIFICATION },
-        });
-
-        return tx.payment.create({
+        const payment = await tx.payment.create({
           data: {
             orderId: order.orderId,
             userId,
             paymentMethod: dto.paymentMethod,
             paymentAmount: roundCurrency(dto.paymentAmount),
             proofUrl: dto.proofUrl,
-            paymentStatus: PaymentStatus.PENDING_VERIFICATION,
+            paymentStatus: PaymentStatus.VERIFIED,
+            verifiedBy: null,
+            verifiedAt: now,
           },
         });
+
+        await this.applyVerifiedPaymentEffects(tx, payment, now);
+        return payment;
       }
 
       if (dto.rentalId) {
@@ -305,21 +306,21 @@ export class PaymentsService {
           dto.paymentAmount,
         );
 
-        await tx.rental.update({
-          where: { rentalId: rental.rentalId },
-          data: { rentalStatus: RentalStatus.PENDING_VERIFICATION },
-        });
-
-        return tx.payment.create({
+        const payment = await tx.payment.create({
           data: {
             rentalId: rental.rentalId,
             userId,
             paymentMethod: dto.paymentMethod,
             paymentAmount: roundCurrency(dto.paymentAmount),
             proofUrl: dto.proofUrl,
-            paymentStatus: PaymentStatus.PENDING_VERIFICATION,
+            paymentStatus: PaymentStatus.VERIFIED,
+            verifiedBy: null,
+            verifiedAt: now,
           },
         });
+
+        await this.applyVerifiedPaymentEffects(tx, payment, now);
+        return payment;
       }
 
       if (dto.rentalExtensionId) {
@@ -359,16 +360,21 @@ export class PaymentsService {
           dto.paymentAmount,
         );
 
-        return tx.payment.create({
+        const payment = await tx.payment.create({
           data: {
             rentalExtensionId: extension.extensionId,
             userId,
             paymentMethod: dto.paymentMethod,
             paymentAmount: roundCurrency(dto.paymentAmount),
             proofUrl: dto.proofUrl,
-            paymentStatus: PaymentStatus.PENDING_VERIFICATION,
+            paymentStatus: PaymentStatus.VERIFIED,
+            verifiedBy: null,
+            verifiedAt: now,
           },
         });
+
+        await this.applyVerifiedPaymentEffects(tx, payment, now);
+        return payment;
       }
 
       const penalty = await tx.penalty.findUnique({
@@ -404,16 +410,21 @@ export class PaymentsService {
         dto.paymentAmount,
       );
 
-      return tx.payment.create({
+      const payment = await tx.payment.create({
         data: {
           penaltyId: penalty.penaltyId,
           userId,
           paymentMethod: dto.paymentMethod,
           paymentAmount: roundCurrency(dto.paymentAmount),
           proofUrl: dto.proofUrl,
-          paymentStatus: PaymentStatus.PENDING_VERIFICATION,
+          paymentStatus: PaymentStatus.VERIFIED,
+          verifiedBy: null,
+          verifiedAt: now,
         },
       });
+
+      await this.applyVerifiedPaymentEffects(tx, payment, now);
+      return payment;
     });
 
     return PaymentResponseDto.fromEntity(created);
@@ -473,6 +484,202 @@ export class PaymentsService {
     return PaymentResponseDto.fromEntity(payment);
   }
 
+  private async applyVerifiedPaymentEffects(
+    tx: Prisma.TransactionClient,
+    payment: {
+      orderId: string | null;
+      rentalId: string | null;
+      rentalExtensionId: string | null;
+      penaltyId: string | null;
+    },
+    now: Date,
+  ): Promise<void> {
+    if (payment.orderId) {
+      const order = await tx.order.findUnique({
+        where: { orderId: payment.orderId },
+      });
+      if (!order) {
+        throw new NotFoundException('Order not found');
+      }
+      if (
+        order.orderStatus === OrderStatus.CANCELLED ||
+        order.paymentDeadline.getTime() < now.getTime()
+      ) {
+        throw new ConflictException(
+          'Order has expired or been cancelled; late payment cannot reactivate it',
+        );
+      }
+
+      await tx.order.update({
+        where: { orderId: order.orderId },
+        data: { orderStatus: OrderStatus.ACTIVE },
+      });
+      await tx.item.update({
+        where: { itemId: order.itemId },
+        data: { itemStatus: ItemStatus.SOLD },
+      });
+
+      await Promise.all([
+        this.notificationsService.createForUser(
+          {
+            userId: order.buyerId,
+            title: 'Payment Verified',
+            message:
+              'Your order payment has been verified and your order is now active.',
+            relatedTransactionId: order.orderId,
+          },
+          tx,
+        ),
+        this.notificationsService.createForUser(
+          {
+            userId: order.ownerId,
+            title: 'New Paid Order',
+            message:
+              'A buyer has completed payment for your item. Please prepare shipment.',
+            relatedTransactionId: order.orderId,
+          },
+          tx,
+        ),
+      ]);
+    } else if (payment.rentalId) {
+      const rental = await tx.rental.findUnique({
+        where: { rentalId: payment.rentalId },
+      });
+      if (!rental) {
+        throw new NotFoundException('Rental not found');
+      }
+      if (
+        rental.rentalStatus === RentalStatus.CANCELLED ||
+        rental.paymentDeadline.getTime() < now.getTime()
+      ) {
+        throw new ConflictException(
+          'Rental has expired or been cancelled; late payment cannot reactivate it',
+        );
+      }
+
+      await tx.rental.update({
+        where: { rentalId: rental.rentalId },
+        data: { rentalStatus: RentalStatus.ACTIVE },
+      });
+      await tx.item.updateMany({
+        where: {
+          itemId: rental.itemId,
+          itemStatus: { in: [ItemStatus.AVAILABLE, ItemStatus.RESERVED] },
+        },
+        data: { itemStatus: ItemStatus.RENTED },
+      });
+
+      await Promise.all([
+        this.notificationsService.createForUser(
+          {
+            userId: rental.renterId,
+            title: 'Rental Payment Verified',
+            message:
+              'Your rental payment has been verified and your rental is now active.',
+            relatedTransactionId: rental.rentalId,
+          },
+          tx,
+        ),
+        this.notificationsService.createForUser(
+          {
+            userId: rental.ownerId,
+            title: 'New Paid Rental',
+            message:
+              'A renter has completed payment and the rental is now active.',
+            relatedTransactionId: rental.rentalId,
+          },
+          tx,
+        ),
+      ]);
+    } else if (payment.rentalExtensionId) {
+      const extension = await tx.rentalExtension.findUnique({
+        where: { extensionId: payment.rentalExtensionId },
+        include: { rental: true },
+      });
+      if (!extension) {
+        throw new NotFoundException('Rental extension not found');
+      }
+
+      await tx.rental.update({
+        where: { rentalId: extension.rentalId },
+        data: {
+          endDate: extension.requestedEndDate,
+          totalPayment: roundCurrency(
+            toNumber(extension.rental.totalPayment) +
+              toNumber(extension.additionalCost),
+          ),
+          ...(extension.rental.rentalStatus === RentalStatus.OVERDUE
+            ? { rentalStatus: RentalStatus.ACTIVE }
+            : {}),
+        },
+      });
+
+      await Promise.all([
+        this.notificationsService.createForUser(
+          {
+            userId: extension.renterId,
+            title: 'Extension Payment Verified',
+            message: 'Your rental extension payment has been verified.',
+            relatedTransactionId: extension.rentalId,
+          },
+          tx,
+        ),
+        this.notificationsService.createForUser(
+          {
+            userId: extension.rental.ownerId,
+            title: 'Rental Extension Paid',
+            message: 'The renter has paid for the approved rental extension.',
+            relatedTransactionId: extension.rentalId,
+          },
+          tx,
+        ),
+      ]);
+    } else if (payment.penaltyId) {
+      const penalty = await tx.penalty.update({
+        where: { penaltyId: payment.penaltyId },
+        data: {
+          paymentStatus: PenaltyPaymentStatus.PAID,
+          paidAt: now,
+        },
+        include: { rental: true },
+      });
+
+      const unpaidCount = await tx.penalty.count({
+        where: {
+          rentalId: penalty.rentalId,
+          paymentStatus: PenaltyPaymentStatus.UNPAID,
+        },
+      });
+
+      if (
+        unpaidCount === 0 &&
+        penalty.rental.rentalStatus === RentalStatus.RETURNED
+      ) {
+        await tx.rental.update({
+          where: { rentalId: penalty.rentalId },
+          data: { rentalStatus: RentalStatus.COMPLETED },
+        });
+        await tx.item.updateMany({
+          where: {
+            itemId: penalty.rental.itemId,
+            itemStatus: ItemStatus.RENTED,
+          },
+          data: { itemStatus: ItemStatus.AVAILABLE },
+        });
+      }
+
+      await this.notificationsService.createForUser(
+        {
+          userId: penalty.rental.renterId,
+          title: 'Penalty Payment Verified',
+          message: 'Your late return penalty payment has been verified.',
+          relatedTransactionId: penalty.rentalId,
+        },
+        tx,
+      );
+    }
+  }
+
   async verifyPayment(
     paymentId: string,
     adminId: string,
@@ -490,183 +697,7 @@ export class PaymentsService {
         throw new ConflictException('Payment is not pending verification');
       }
 
-      if (payment.orderId) {
-        const order = await tx.order.findUnique({
-          where: { orderId: payment.orderId },
-        });
-        if (!order) {
-          throw new NotFoundException('Order not found');
-        }
-        if (
-          order.orderStatus === OrderStatus.CANCELLED ||
-          order.paymentDeadline.getTime() < now.getTime()
-        ) {
-          throw new ConflictException(
-            'Order has expired or been cancelled; late payment cannot reactivate it',
-          );
-        }
-
-        await tx.order.update({
-          where: { orderId: order.orderId },
-          data: { orderStatus: OrderStatus.PROCESSING },
-        });
-        await tx.item.update({
-          where: { itemId: order.itemId },
-          data: { itemStatus: ItemStatus.SOLD },
-        });
-
-        await Promise.all([
-          this.notificationsService.createForUser(
-            {
-              userId: order.buyerId,
-              title: 'Payment Verified',
-              message:
-                'Your order payment has been verified and is being processed.',
-              relatedTransactionId: order.orderId,
-            },
-            tx,
-          ),
-          this.notificationsService.createForUser(
-            {
-              userId: order.ownerId,
-              title: 'New Paid Order',
-              message:
-                'A buyer has completed payment for your item. Please prepare shipment.',
-              relatedTransactionId: order.orderId,
-            },
-            tx,
-          ),
-        ]);
-      } else if (payment.rentalId) {
-        const rental = await tx.rental.findUnique({
-          where: { rentalId: payment.rentalId },
-        });
-        if (!rental) {
-          throw new NotFoundException('Rental not found');
-        }
-        if (
-          rental.rentalStatus === RentalStatus.CANCELLED ||
-          rental.paymentDeadline.getTime() < now.getTime()
-        ) {
-          throw new ConflictException(
-            'Rental has expired or been cancelled; late payment cannot reactivate it',
-          );
-        }
-
-        await tx.rental.update({
-          where: { rentalId: rental.rentalId },
-          data: { rentalStatus: RentalStatus.PROCESSING },
-        });
-
-        await Promise.all([
-          this.notificationsService.createForUser(
-            {
-              userId: rental.renterId,
-              title: 'Rental Payment Verified',
-              message:
-                'Your rental payment has been verified and is being prepared.',
-              relatedTransactionId: rental.rentalId,
-            },
-            tx,
-          ),
-          this.notificationsService.createForUser(
-            {
-              userId: rental.ownerId,
-              title: 'New Paid Rental',
-              message:
-                'A renter has completed payment. Please prepare outgoing shipment.',
-              relatedTransactionId: rental.rentalId,
-            },
-            tx,
-          ),
-        ]);
-      } else if (payment.rentalExtensionId) {
-        const extension = await tx.rentalExtension.findUnique({
-          where: { extensionId: payment.rentalExtensionId },
-          include: { rental: true },
-        });
-        if (!extension) {
-          throw new NotFoundException('Rental extension not found');
-        }
-
-        await tx.rental.update({
-          where: { rentalId: extension.rentalId },
-          data: {
-            endDate: extension.requestedEndDate,
-            totalPayment: roundCurrency(
-              toNumber(extension.rental.totalPayment) +
-                toNumber(extension.additionalCost),
-            ),
-            ...(extension.rental.rentalStatus === RentalStatus.OVERDUE
-              ? { rentalStatus: RentalStatus.ACTIVE }
-              : {}),
-          },
-        });
-
-        await Promise.all([
-          this.notificationsService.createForUser(
-            {
-              userId: extension.renterId,
-              title: 'Extension Payment Verified',
-              message: 'Your rental extension payment has been verified.',
-              relatedTransactionId: extension.rentalId,
-            },
-            tx,
-          ),
-          this.notificationsService.createForUser(
-            {
-              userId: extension.rental.ownerId,
-              title: 'Rental Extension Paid',
-              message: 'The renter has paid for the approved rental extension.',
-              relatedTransactionId: extension.rentalId,
-            },
-            tx,
-          ),
-        ]);
-      } else if (payment.penaltyId) {
-        const penalty = await tx.penalty.update({
-          where: { penaltyId: payment.penaltyId },
-          data: {
-            paymentStatus: PenaltyPaymentStatus.PAID,
-            paidAt: now,
-          },
-          include: { rental: true },
-        });
-
-        const unpaidCount = await tx.penalty.count({
-          where: {
-            rentalId: penalty.rentalId,
-            paymentStatus: PenaltyPaymentStatus.UNPAID,
-          },
-        });
-
-        if (
-          unpaidCount === 0 &&
-          penalty.rental.rentalStatus === RentalStatus.RETURNED
-        ) {
-          await tx.rental.update({
-            where: { rentalId: penalty.rentalId },
-            data: { rentalStatus: RentalStatus.COMPLETED },
-          });
-          await tx.item.updateMany({
-            where: {
-              itemId: penalty.rental.itemId,
-              itemStatus: ItemStatus.RENTED,
-            },
-            data: { itemStatus: ItemStatus.AVAILABLE },
-          });
-        }
-
-        await this.notificationsService.createForUser(
-          {
-            userId: penalty.rental.renterId,
-            title: 'Penalty Payment Verified',
-            message: 'Your late return penalty payment has been verified.',
-            relatedTransactionId: penalty.rentalId,
-          },
-          tx,
-        );
-      }
+      await this.applyVerifiedPaymentEffects(tx, payment, now);
 
       return tx.payment.update({
         where: { paymentId },

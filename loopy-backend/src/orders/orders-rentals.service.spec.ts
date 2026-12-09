@@ -190,4 +190,42 @@ describe('OrdersService & RentalsService', () => {
     expect(result.totalPayment).toBe(150000);
     expect(result.rentalStatus).toBe(RentalStatus.PENDING_PAYMENT);
   });
+
+  it('RentalsService.create supports same-day (hourly) rental with minimum 1 billing day and rejects reversed dates', async () => {
+    txMock.item.findUnique.mockResolvedValue({
+      itemId,
+      ownerId,
+      itemName: 'Projector',
+      rentalPrice: '50000.00',
+      transactionType: TransactionType.RENT,
+      itemStatus: ItemStatus.AVAILABLE,
+    });
+    txMock.rental.findMany.mockResolvedValue([]);
+    txMock.rental.create.mockImplementation(
+      async ({ data }: { data: Record<string, unknown> }) => ({
+        rentalId: '88888888-8888-4888-8888-888888888888',
+        createdAt: new Date(),
+        ...data,
+      }),
+    );
+
+    const sameDay = await rentalsService.create(buyerId, {
+      itemId,
+      startDate: '2027-02-10',
+      endDate: '2027-02-10',
+      addressId,
+    });
+
+    expect(sameDay.rentalPrice).toBe(50000);
+    expect(sameDay.totalPayment).toBe(50000);
+
+    await expect(
+      rentalsService.create(buyerId, {
+        itemId,
+        startDate: '2027-02-10',
+        endDate: '2027-02-09',
+        addressId,
+      }),
+    ).rejects.toThrow(BadRequestException);
+  });
 });

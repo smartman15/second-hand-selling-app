@@ -434,6 +434,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun fetchItemById(
+        itemId: String,
+        onResult: (NetworkResult<RentalItem>) -> Unit
+    ) {
+        viewModelScope.launch {
+            onResult(appRepository.fetchItemById(itemId))
+        }
+    }
+
     fun fetchItemReviews(
         itemId: String,
         onResult: (NetworkResult<ItemReviewsSummaryDto>) -> Unit
