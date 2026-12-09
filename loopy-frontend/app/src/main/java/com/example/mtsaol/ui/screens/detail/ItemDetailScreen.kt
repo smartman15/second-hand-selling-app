@@ -470,19 +470,60 @@ fun ItemDetailScreen(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text(
-                        text = AppRepository.formatRupiah(item.effectivePrice()),
-                        fontSize = 21.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = LoopyTextDark
-                    )
-                    Text(
-                        text = " /day",
-                        fontSize = 13.sp,
-                        color = LoopyTextMuted,
-                        modifier = Modifier.padding(bottom = 2.dp)
-                    )
+                val isSaleOnly = item.transactionType.equals("SALE", ignoreCase = true)
+                val isBothTypes = item.transactionType.equals("BOTH", ignoreCase = true)
+
+                when {
+                    isSaleOnly -> {
+                        Text(
+                            text = AppRepository.formatRupiah(item.sellingPrice ?: 0L),
+                            fontSize = 21.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = LoopyTextDark
+                        )
+                    }
+                    isBothTypes -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(verticalAlignment = Alignment.Bottom) {
+                                Text(
+                                    text = AppRepository.formatRupiah(item.effectivePrice()),
+                                    fontSize = 21.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = LoopyTextDark
+                                )
+                                Text(
+                                    text = " /day",
+                                    fontSize = 13.sp,
+                                    color = LoopyTextMuted,
+                                    modifier = Modifier.padding(bottom = 2.dp)
+                                )
+                            }
+                            if ((item.sellingPrice ?: 0L) > 0L) {
+                                Text(
+                                    text = "Beli ${AppRepository.formatRupiah(item.sellingPrice ?: 0L)}",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = LoopyDarkTeal
+                                )
+                            }
+                        }
+                    }
+                    else -> {
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Text(
+                                text = AppRepository.formatRupiah(item.effectivePrice()),
+                                fontSize = 21.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = LoopyTextDark
+                            )
+                            Text(
+                                text = " /day",
+                                fontSize = 13.sp,
+                                color = LoopyTextMuted,
+                                modifier = Modifier.padding(bottom = 2.dp)
+                            )
+                        }
+                    }
                 }
 
                 HorizontalDivider(color = LoopyInputBorder, modifier = Modifier.padding(vertical = 16.dp))
