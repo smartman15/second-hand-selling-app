@@ -597,7 +597,19 @@ fun ItemDetailScreen(
                             Text("Specifications", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = LoopyTextDark)
                         }
                         Spacer(modifier = Modifier.height(8.dp))
-                        item.specifications.forEach { (k, v) ->
+                        val hiddenSpecKeys = setOf(
+                            "Pickup Latitude",
+                            "Pickup Longitude",
+                            "Minimum Duration",
+                            "Maximum Duration",
+                            "Cancellation Policy",
+                            "Late Return Policy",
+                            "Damage Liability",
+                            "Special Terms"
+                        )
+                        item.specifications
+                            .filterKeys { it !in hiddenSpecKeys }
+                            .forEach { (k, v) ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()

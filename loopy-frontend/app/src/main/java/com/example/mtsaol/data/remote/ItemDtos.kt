@@ -49,6 +49,15 @@ data class BackendItemDto(
 ) {
     fun toRentalItem(): RentalItem {
         val dailyPrice = (rentalPrice ?: 0.0).toLong()
+        val specMap = specifications.associate { it.specName to it.specValue }
+        val derivedRules = listOfNotNull(
+            specMap["Minimum Duration"]?.let { "Minimum duration: $it" },
+            specMap["Maximum Duration"]?.let { "Maximum duration: $it" },
+            specMap["Cancellation Policy"]?.let { "Cancellation: $it" },
+            specMap["Late Return Policy"]?.let { "Late return: $it" },
+            specMap["Damage Liability"]?.let { "Liability: $it" },
+            specMap["Special Terms"]?.let { "Special terms: $it" }
+        )
         return RentalItem(
             id = itemId,
             ownerId = ownerId,
@@ -66,9 +75,9 @@ data class BackendItemDto(
             stock = if (itemStatus == "AVAILABLE") 1 else 0,
             imageResName = "",
             imagePaths = images.map { it.imageUrl },
-            specifications = specifications.associate { it.specName to it.specValue },
+            specifications = specMap,
             includedItems = emptyList(),
-            rentalRules = emptyList(),
+            rentalRules = derivedRules,
             deliveryMethods = emptyList(),
             transactionType = transactionType,
             sellingPrice = sellingPrice?.toLong()

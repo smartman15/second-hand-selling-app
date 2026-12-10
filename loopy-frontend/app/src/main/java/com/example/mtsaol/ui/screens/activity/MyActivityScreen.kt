@@ -111,7 +111,7 @@ fun MyActivityScreen(
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(
-                        text = if (activeMode == ActiveMode.OWNER) "Incoming Rentals (${rentalsList.size})" else "My Rentals (${rentalsList.size})",
+                        text = if (activeMode == ActiveMode.OWNER) "Rentals (${rentalsList.size})" else "My Rentals (${rentalsList.size})",
                         fontSize = 12.sp,
                         color = if (selectedTab == 0) Color.White else LoopyDarkTeal
                     )

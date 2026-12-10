@@ -169,7 +169,7 @@ fun TransactionDetailScreen(
                         Text("Status: ${order.orderStatus}", fontWeight = FontWeight.Bold, color = LoopyDarkTeal)
                         Text("Total: ${AppRepository.formatRupiah(order.totalPayment.toLong())}", fontWeight = FontWeight.ExtraBold, color = LoopyTextDark)
                         if (order.shippingAddress.isNotBlank()) {
-                            Text("Alamat: ${order.shippingAddress}", fontSize = 13.sp, color = LoopyTextDark)
+                            Text("Catatan Pickup: ${order.shippingAddress}", fontSize = 13.sp, color = LoopyTextDark)
                         }
                     }
                 }
@@ -322,10 +322,13 @@ fun TransactionDetailScreen(
                             isActionLoading = true
                             viewModel.confirmRentalReturnRemote(rental.rentalId) { res ->
                                 isActionLoading = false
-                                feedbackMessage = if (res is NetworkResult.Success) {
-                                    "Pengembalian dikonfirmasi, rental selesai (COMPLETED)."
-                                } else {
-                                    (res as NetworkResult.Error).message
+                                feedbackMessage = when (res) {
+                                    is NetworkResult.Success -> "Pengembalian dikonfirmasi, rental selesai (COMPLETED)."
+                                    is NetworkResult.Error -> if (res.code == 409) {
+                                        "Penyewa belum mengajukan pengembalian barang. Minta penyewa menekan tombol Return Item terlebih dahulu."
+                                    } else {
+                                        res.message
+                                    }
                                 }
                             }
                         },

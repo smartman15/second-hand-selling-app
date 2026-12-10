@@ -818,6 +818,20 @@ fun PostItemScreen(
                             )
                         } else {
                             emptyList()
+                        } + if (selectedTransactionType == "RENT" || selectedTransactionType == "BOTH") {
+                            listOf(
+                                ItemSpecDto(specName = "Minimum Duration", specValue = minDurationLabel),
+                                ItemSpecDto(specName = "Maximum Duration", specValue = maxDurationLabel),
+                                ItemSpecDto(specName = "Cancellation Policy", specValue = cancellationPolicy),
+                                ItemSpecDto(specName = "Late Return Policy", specValue = lateReturnPolicy),
+                                ItemSpecDto(specName = "Damage Liability", specValue = damageLiability)
+                            ) + listOfNotNull(
+                                specialTerms.trim().takeIf { it.isNotEmpty() }?.let {
+                                    ItemSpecDto(specName = "Special Terms", specValue = it)
+                                }
+                            )
+                        } else {
+                            emptyList()
                         }
 
                         val newLocalImages = selectedImagePaths.filter { path ->
